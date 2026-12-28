@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react'
 import { calculateConsistency, parseDailyPnlInput } from '../lib/calculators'
-import { fmtMoney, fmtPct, fmtSignedMoney } from '../lib/format'
+import { fmtMoney, fmtPct, fmtShare, fmtSignedMoney } from '../lib/format'
+import { readNumber, tryInput } from '../lib/inputs'
 import type { Translations } from '../lib/i18n'
 import { FIRM_PRESETS } from '../lib/presets'
 import type { FirmId, FirmPreset, Lang } from '../lib/types'
@@ -17,43 +18,39 @@ const QUICK_CAPS = [20, 30, 40, 50]
 export function ConsistencyCalc({ t, lang }: ConsistencyCalcProps) {
   const [selectedFirm, setSelectedFirm] = useState<FirmId>('apex')
   const [capPct, setCapPct] = useState<string>('30')
-  const [inputMode, setInputMode] = useState<'paste' | 'table'>('paste')
-  const [rawText, setRawText] = useState<string>(SAMPLE_PNLS)
-
-  const dailyPnls = useMemo(() => parseDailyPnlInput(rawText), [rawText])
+  const [comparison, setComparison] = useState<'inclusive' | 'strict'>('inclusive')
+  const [rawText, setRawText] = useState(SAMPLE_PNLS)
+  const [table, setTable] = useState<string[] | null>(null)
+  const days = useMemo(() => table
+    ? tryInput(() => table.map((cell) => {
+      const value = readNumber(cell)
+      const cents = Math.round(value * 100)
+      if (!Number.isSafeInteger(cents) || cents / 100 !== value) {
+        throw new RangeError('Invalid daily PnL')
+      }
+      return value
+    }))
+    : tryInput(() => parseDailyPnlInput(rawText)), [table, rawText])
+  const result = useMemo(() => days && tryInput(() => calculateConsistency({
+    dailyPnls: days,
+    capPct: readNumber(capPct),
+    comparison,
+  })), [days, capPct, comparison])
 
   const handleFirmSelect = (preset: FirmPreset) => {
     setSelectedFirm(preset.id)
     if (preset.id === 'custom') return
+    setComparison('inclusive')
     setCapPct(String(preset.consistencyPct))
   }
 
-  const updateDayValue = (index: number, nextVal: string) => {
-    const next = [...dailyPnls]
-    const parsed = Number(nextVal)
-    next[index] = Number.isFinite(parsed) ? parsed : 0
-    setRawText(next.join(', '))
+  const loadText = (text: string) => {
+    setRawText(text)
+    setTable(null)
   }
-
-  const removeDay = (index: number) => {
-    const next = dailyPnls.filter((_, i) => i !== index)
-    setRawText(next.join(', '))
-  }
-
-  const addDay = () => {
-    const next = [...dailyPnls, 0]
-    setRawText(next.join(', '))
-  }
-
-  const result = useMemo(() => {
-    return calculateConsistency({
-      dailyPnls,
-      capPct: Number(capPct) || 0,
-    })
-  }, [dailyPnls, capPct])
 
   const statusBadge =
-    result.daysCount === 0
+    !result || result.daysCount === 0 || Number(capPct) === 0
       ? null
       : result.totalNetProfit <= 0
         ? { cls: 'status-warn', text: t.consistency.results.statusNoProfit }
@@ -74,7 +71,7 @@ export function ConsistencyCalc({ t, lang }: ConsistencyCalcProps) {
           onClick={() => {
             const apex = FIRM_PRESETS.find((f) => f.id === 'apex')!
             handleFirmSelect(apex)
-            setRawText(SAMPLE_PNLS)
+            loadText(SAMPLE_PNLS)
           }}
         >
           {t.common.resetDefaults}
@@ -89,8 +86,8 @@ export function ConsistencyCalc({ t, lang }: ConsistencyCalcProps) {
       />
 
       <div className="calc-grid">
-        <section className="card" aria-label="Consistency Inputs">
-          <h3 className="card-title">Parameters</h3>
+        <section className="card" aria-label={t.common.parameters}>
+          <h3 className="card-title">{t.common.parameters}</h3>
 
           <div className="field">
             <label htmlFor="con-cap">{t.consistency.rulePct}</label>
@@ -116,7 +113,7 @@ export function ConsistencyCalc({ t, lang }: ConsistencyCalcProps) {
               type="number"
               min="0"
               max="100"
-              step="1"
+              step="any"
               value={capPct}
               onChange={(e) => {
                 setSelectedFirm('custom')
@@ -125,41 +122,70 @@ export function ConsistencyCalc({ t, lang }: ConsistencyCalcProps) {
             />
           </div>
 
+          <div className="field" style={{ marginTop: 10 }}>
+            <label htmlFor="con-comparison">{t.consistency.comparison}</label>
+            <select
+              id="con-comparison"
+              className="select"
+              value={comparison}
+              disabled={readNumber(capPct) === 0}
+              onChange={(e) => {
+                setSelectedFirm('custom')
+                setComparison(e.target.value === 'strict' ? 'strict' : 'inclusive')
+              }}
+            >
+              <option value="inclusive">{t.consistency.inclusive}</option>
+              <option value="strict">{t.consistency.strict}</option>
+            </select>
+          </div>
+
           <div className="divider" />
 
           <div className="segmented" style={{ marginBottom: 10 }}>
             <button
               type="button"
               className="chip-btn"
-              aria-pressed={inputMode === 'paste'}
-              onClick={() => setInputMode('paste')}
+              aria-pressed={!table}
+              disabled={table !== null && !days}
+              onClick={() => table && days && loadText(days.map(String).join(', '))}
             >
               {t.consistency.inputModePaste}
             </button>
             <button
               type="button"
               className="chip-btn"
-              aria-pressed={inputMode === 'table'}
-              onClick={() => setInputMode('table')}
+              aria-pressed={table !== null}
+              disabled={!table && !days}
+              onClick={() => !table && days && setTable(days.map(String))}
             >
-              {t.consistency.inputModeTable} ({dailyPnls.length})
+              {t.consistency.inputModeTable} ({table ? table.length : (days?.length ?? 0)})
             </button>
           </div>
 
-          {inputMode === 'paste' ? (
+          {!table ? (
             <div className="field">
               <label htmlFor="con-paste">{t.consistency.pasteLabel}</label>
               <textarea
                 id="con-paste"
                 className="textarea"
                 placeholder={t.consistency.pastePlaceholder}
+                aria-invalid={!days}
+                aria-describedby="con-preview"
                 value={rawText}
                 onChange={(e) => setRawText(e.target.value)}
               />
+              <div className="result-note" id="con-preview">
+                {t.consistency.grouping}
+                {days && days.length > 0 && (
+                  <div className="mono">
+                    {t.consistency.preview} ({days.length}) · {days.map((n) => fmtSignedMoney(n, 2)).join(' · ')}
+                  </div>
+                )}
+              </div>
             </div>
           ) : (
             <div className="field-grid">
-              {dailyPnls.map((val, idx) => (
+              {table.map((val, idx) => (
                 <div
                   key={idx}
                   style={{ display: 'flex', alignItems: 'center', gap: 8 }}
@@ -170,16 +196,16 @@ export function ConsistencyCalc({ t, lang }: ConsistencyCalcProps) {
                   <input
                     className="input"
                     type="number"
-                    step="10"
+                    step="any"
                     aria-label={t.common.day.replace('{n}', String(idx + 1))}
                     value={val}
-                    onChange={(e) => updateDayValue(idx, e.target.value)}
+                    onChange={(e) => setTable(table.with(idx, e.target.value))}
                   />
                   <button
                     type="button"
                     className="chip-btn"
-                    aria-label={`Remove day ${idx + 1}`}
-                    onClick={() => removeDay(idx)}
+                    aria-label={t.consistency.remove + ' ' + t.common.day.replace('{n}', String(idx + 1))}
+                    onClick={() => setTable(table.filter((_, i) => idx !== i))}
                   >
                     ×
                   </button>
@@ -189,30 +215,33 @@ export function ConsistencyCalc({ t, lang }: ConsistencyCalcProps) {
           )}
 
           <div className="inline-actions">
-            {inputMode === 'table' && (
-              <button type="button" className="chip-btn" onClick={addDay}>
+            {table !== null && (
+              <button type="button" className="chip-btn" onClick={() => setTable([...table, '0'])}>
                 + {t.consistency.addDay}
               </button>
             )}
             <button
               type="button"
               className="chip-btn"
-              onClick={() => setRawText(SAMPLE_PNLS)}
+              onClick={() => loadText(SAMPLE_PNLS)}
             >
               {t.consistency.loadSample}
             </button>
-            <button type="button" className="chip-btn" onClick={() => setRawText('')}>
+            <button type="button" className="chip-btn" onClick={() => loadText('')}>
               {t.consistency.clearAll}
             </button>
           </div>
         </section>
 
-        <section className="card" aria-label="Consistency Results">
-          <h3 className="card-title">Output</h3>
-          {result.daysCount === 0 ? (
+        <section className="card" aria-label={t.common.output}>
+          <h3 className="card-title">{t.common.output}</h3>
+          {!result ? (
+            <p className="text-danger" role="alert">{t.consistency.invalid}</p>
+          ) : result.daysCount === 0 ? (
             <p className="field-hint">{t.consistency.results.emptyState}</p>
           ) : (
             <>
+              <p className="result-note">{t.consistency.note}</p>
               <div className="kpi-grid">
                 <div className="kpi-box hero">
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
@@ -222,9 +251,11 @@ export function ConsistencyCalc({ t, lang }: ConsistencyCalcProps) {
                     )}
                   </div>
                   <div className="kpi-value">
-                    {fmtPct(result.bestDaySharePct, 2)}{' '}
+                    {result.totalNetProfit > 0 ? fmtShare(result.bestDaySharePct, Number(capPct)) : '—'}{' '}
                     <span style={{ fontSize: '0.95rem', fontWeight: 600, color: 'var(--text-secondary)' }}>
-                      / {Number(capPct) > 0 ? `${capPct}%` : t.common.noCap}
+                      · {Number(capPct) > 0 && t.consistency.capLabel}
+                      {Number(capPct) > 0 && (comparison === 'strict' ? ' < ' : ' ≤ ')}
+                      {Number(capPct) > 0 ? `${capPct}%` : t.common.noCap}
                     </span>
                   </div>
                   <span className="kpi-sub">{t.consistency.results.formulaHint}</span>
@@ -237,14 +268,14 @@ export function ConsistencyCalc({ t, lang }: ConsistencyCalcProps) {
                       result.totalNetProfit > 0 ? 'text-ok' : result.totalNetProfit < 0 ? 'text-danger' : ''
                     }`}
                   >
-                    {fmtSignedMoney(result.totalNetProfit, 0)}
+                    {fmtSignedMoney(result.totalNetProfit, 2)}
                   </span>
-                  <span className="kpi-sub">{result.daysCount} days</span>
+                  <span className="kpi-sub">{t.consistency.days} · {result.daysCount}</span>
                 </div>
 
                 <div className="kpi-box">
                   <span className="kpi-label">{t.consistency.results.bestDayPnl}</span>
-                  <span className="kpi-value">{fmtSignedMoney(result.bestDayPnl, 0)}</span>
+                  <span className="kpi-value">{result.bestDayIndex >= 0 ? fmtSignedMoney(result.bestDayPnl, 2) : '—'}</span>
                   <span className="kpi-sub">
                     {result.bestDayIndex >= 0
                       ? t.common.day.replace('{n}', String(result.bestDayIndex + 1))
@@ -256,10 +287,10 @@ export function ConsistencyCalc({ t, lang }: ConsistencyCalcProps) {
                   <span className="kpi-label">{t.consistency.results.additionalProfitNeeded}</span>
                   <span
                     className={`kpi-value ${
-                      result.additionalProfitNeeded > 0 ? 'text-warn' : 'text-ok'
+                      result.additionalProfitNeeded === null ? '' : result.passed ? 'text-ok' : 'text-warn'
                     }`}
                   >
-                    {fmtMoney(result.additionalProfitNeeded, 2)}
+                    {result.additionalProfitNeeded === null ? '—' : fmtMoney(result.additionalProfitNeeded, 2)}
                   </span>
                   <span className="kpi-sub">
                     {t.consistency.results.targetTotalProfit}:{' '}
@@ -292,8 +323,8 @@ export function ConsistencyCalc({ t, lang }: ConsistencyCalcProps) {
                             </span>
                           )}
                         </td>
-                        <td className="num">{fmtSignedMoney(row.pnl, 0)}</td>
-                        <td className="num">{fmtPct(row.sharePct, 1)}</td>
+                        <td className="num">{fmtSignedMoney(row.pnl, 2)}</td>
+                        <td className="num">{result.totalNetProfit > 0 ? fmtPct(row.sharePct, 2) : '—'}</td>
                       </tr>
                     ))}
                   </tbody>

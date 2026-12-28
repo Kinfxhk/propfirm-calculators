@@ -8,243 +8,202 @@ import type {
   PayoutResult,
 } from './types'
 
-const EPSILON = 1e-9
+// Money in cents and percentages in basis points. Reject sub-cent inputs
+// instead of rounding a loss or limit in a direction that increases risk.
+function hundredths(value: number): number {
+  const units = Math.round(value * 100)
+  if (!Number.isSafeInteger(units) || units / 100 !== value) {
+    throw new RangeError('Expected a finite value with at most two decimal places')
+  }
+  return units
+}
 
-function safeNum(n: number | undefined, fallback = 0): number {
-  return typeof n === 'number' && Number.isFinite(n) ? n : fallback
+function percentage(value: number): number {
+  if (value < 0 || value > 100) throw new RangeError('Percentage out of range')
+  return hundredths(value)
 }
 
 export function calculateDrawdown(input: DrawdownInput): DrawdownResult {
-  const accountSize = Math.max(0, safeNum(input.accountSize))
-  const maxDrawdownLimit = Math.max(0, safeNum(input.maxDrawdownLimit))
-  const currentBalance = Math.max(0, safeNum(input.currentBalance))
-  const rawHwm = safeNum(input.highWaterMark, 0)
-
-  const effectiveHighWaterMark =
-    input.drawdownType === 'static'
-      ? accountSize
-      : Math.max(accountSize, currentBalance, rawHwm)
-
-  const breachLevel = Math.max(0, effectiveHighWaterMark - maxDrawdownLimit)
-  const rawBuffer = currentBalance - breachLevel
-  const isBreached = rawBuffer <= 0
-  const bufferDollars = Math.max(0, rawBuffer)
-
-  const bufferPctOfLimit =
-    maxDrawdownLimit > 0 ? (bufferDollars / maxDrawdownLimit) * 100 : 0
-  const bufferPctOfBalance =
-    currentBalance > 0 ? (bufferDollars / currentBalance) * 100 : 0
-
-  const dailyLossLimit = Math.max(0, safeNum(input.dailyLossLimit, 0))
-  const todayPnl = safeNum(input.todayPnl, 0)
-  let dailyRemainingLoss: number | null = null
-  if (dailyLossLimit > 0) {
-    // If todayPnl is negative, it consumes daily loss budget; if positive, full daily loss limit remains.
-    const usedLoss = todayPnl < 0 ? Math.abs(todayPnl) : 0
-    const rawDailyRemaining = Math.max(0, dailyLossLimit - usedLoss)
-    dailyRemainingLoss = Math.min(rawDailyRemaining, bufferDollars)
+  const account = hundredths(input.accountSize)
+  const limit = hundredths(input.maxDrawdownLimit)
+  const balance = hundredths(input.currentBalance)
+  const daily = input.dailyLossLimit === undefined ? null : hundredths(input.dailyLossLimit)
+  const today = hundredths(input.todayPnl ?? 0)
+  const pointValue = hundredths(input.dollarPerPoint)
+  const stop = hundredths(input.stopLossPoints)
+  const risk = percentage(input.riskPctOfBuffer)
+  if (account <= 0 || limit <= 0 || balance < 0 || (daily !== null && daily <= 0) ||
+      pointValue <= 0 || stop <= 0) {
+    throw new RangeError('Invalid drawdown parameters')
   }
 
-  const dollarPerPoint = Math.max(0, safeNum(input.dollarPerPoint, 0))
-  const stopLossPoints = Math.max(0, safeNum(input.stopLossPoints, 0))
-  const riskPct = Math.max(0, Math.min(100, safeNum(input.riskPctOfBuffer, 0)))
+  let peak = account
+  if (input.drawdownType !== 'static') {
+    const hwm = hundredths(input.highWaterMark ?? input.currentBalance)
+    if (hwm < 0) throw new RangeError('Invalid high-water mark')
+    peak = input.drawdownType === 'eod'
+      ? Math.max(account, hwm)
+      : Math.max(account, hwm, balance)
+  }
 
-  const riskBudgetDollars = bufferDollars * (riskPct / 100)
-  const riskPerContractDollars = dollarPerPoint * stopLossPoints
-
-  const suggestedMaxContracts =
-    riskPerContractDollars > 0 && riskBudgetDollars > 0
-      ? Math.floor((riskBudgetDollars + EPSILON) / riskPerContractDollars)
-      : 0
+  const floor = Math.max(0, peak - limit)
+  const buffer = Math.max(0, balance - floor)
+  const remaining = daily === null ? null : Math.max(0, daily + Math.min(0, today))
+  const hardLimit = Math.min(buffer, remaining ?? buffer)
+  const budget = Math.min(Math.floor(buffer * risk / 10000), hardLimit)
+  // The percentage budget is inclusive, but touching either loss boundary breaches it.
+  const usable = Math.max(0, Math.min(budget, hardLimit - 1))
+  const perContract = Math.ceil(pointValue * stop / 100)
+  if (!Number.isSafeInteger(perContract)) throw new RangeError('Invalid stop risk')
 
   return {
-    effectiveHighWaterMark,
-    breachLevel,
-    bufferDollars,
-    bufferPctOfLimit,
-    bufferPctOfBalance,
-    isBreached,
-    dailyRemainingLoss,
-    riskBudgetDollars,
-    riskPerContractDollars,
-    suggestedMaxContracts,
+    effectiveHighWaterMark: peak / 100,
+    breachLevel: floor / 100,
+    bufferDollars: buffer / 100,
+    bufferPctOfLimit: buffer / limit * 100,
+    bufferPctOfBalance: balance > 0 ? buffer / balance * 100 : 0,
+    isBreached: balance <= floor,
+    dailyRemainingLoss: remaining === null ? null : remaining / 100,
+    riskBudgetDollars: budget / 100,
+    riskPerContractDollars: perContract / 100,
+    suggestedMaxContracts: Math.floor(usable / perContract),
   }
 }
 
 export function parseDailyPnlInput(raw: string): number[] {
-  if (!raw.trim()) return []
-  // Split on newlines, semicolons, tabs, spaces, or commas (that are not thousands separators inside $1,200)
-  // First normalize newlines/semicolons/tabs to spaces, then split on whitespace or commas followed by space/non-3-digits
-  const tokens = raw
-    .replace(/[\n\r;\t]+/g, ' ')
-    .split(/[\s,]+/)
-    .map((token) => token.replace(/[$,+]/g, '').trim())
-    .filter((token) => token.length > 0)
-
-  const numbers: number[] = []
-  for (const token of tokens) {
-    const parsed = Number(token)
-    if (Number.isFinite(parsed)) {
-      numbers.push(parsed)
+  // Only dollar-prefixed amounts opt into grouping. Plain 1,200 remains two days.
+  const normalized = raw.replace(/\$[+-]?\d{1,3}(?:,\d{3})+(?!\d)/g,
+    (amount) => amount.replaceAll(',', ''))
+  return normalized.split(/[\s,;]+/).filter(Boolean).map((token) => {
+    if (!/^(?:[+-]?\$?|\$[+-]?)(?:\d+(?:\.\d{0,2})?|\.\d{1,2})$/.test(token)) {
+      throw new RangeError('Invalid daily PnL')
     }
-  }
-  return numbers
+    return hundredths(Number(token.replace('$', ''))) / 100
+  })
 }
 
 export function calculateConsistency(input: ConsistencyInput): ConsistencyResult {
-  const dailyPnls = input.dailyPnls.filter((n) => Number.isFinite(n))
-  const capPct = Math.max(0, Math.min(100, safeNum(input.capPct, 30)))
-
-  const daysCount = dailyPnls.length
-  const totalNetProfit = dailyPnls.reduce((acc, v) => acc + v, 0)
-
-  let bestDayPnl = 0
-  let bestDayIndex = -1
-  dailyPnls.forEach((pnl, idx) => {
-    if (bestDayIndex === -1 || pnl > bestDayPnl) {
-      bestDayPnl = pnl
-      bestDayIndex = idx
-    }
-  })
-
-  if (daysCount === 0) {
-    return {
-      daysCount: 0,
-      totalNetProfit: 0,
-      bestDayPnl: 0,
-      bestDayIndex: -1,
-      bestDaySharePct: 0,
-      passed: false,
-      additionalProfitNeeded: 0,
-      targetTotalProfit: 0,
-      maxAllowedBestDayAtCurrent: 0,
-      breakdown: [],
-    }
+  const cap = percentage(input.capPct)
+  const strict = input.comparison === 'strict'
+  const cents = input.dailyPnls.map(hundredths)
+  const total = cents.reduce((sum, day) => sum + day, 0)
+  const best = cents.reduce((max, day) => Math.max(max, day), 0)
+  const bestDayIndex = best > 0 ? cents.indexOf(best) : -1
+  const numerator = best * 10000
+  if (!Number.isSafeInteger(numerator) || !Number.isSafeInteger(total)) {
+    throw new RangeError('PnL out of range')
   }
 
-  const bestDaySharePct =
-    totalNetProfit > 0 && bestDayPnl > 0
-      ? (bestDayPnl / totalNetProfit) * 100
-      : 0
-
-  // If capPct === 0, consistency rule is disabled (pass when net profit > 0)
-  const ruleDisabled = capPct <= 0
-  const passed =
-    totalNetProfit > 0 &&
-    (ruleDisabled || bestDayPnl <= 0 || bestDaySharePct <= capPct + EPSILON)
-
-  let targetTotalProfit = 0
-  let additionalProfitNeeded = 0
-
-  if (!ruleDisabled && bestDayPnl > 0) {
-    targetTotalProfit = bestDayPnl / (capPct / 100)
-    if (!passed) {
-      additionalProfitNeeded = Math.max(0, targetTotalProfit - totalNetProfit)
-    }
+  // Cross-multiply in cents to test the unrounded share. Back-substitute
+  // the ceiling and advance by one cent at a strict equality.
+  const meetsCap = (net: number) => strict ? numerator < net * cap : numerator <= net * cap
+  const passed = total > 0 && (cap === 0 || meetsCap(total))
+  let target = 0
+  let additionalProfitNeeded: number | null = null
+  let maxAllowed = 0
+  if (cap > 0 && best > 0) {
+    target = Math.ceil(numerator / cap)
+    if (!meetsCap(target)) target++
+    additionalProfitNeeded = Math.max(0, target - total) / 100
+    maxAllowed = Math.max(0, Math.floor((total * cap - (strict ? 1 : 0)) / 10000))
   }
-
-  const maxAllowedBestDayAtCurrent =
-    !ruleDisabled && totalNetProfit > 0 ? totalNetProfit * (capPct / 100) : 0
-
-  const breakdown = dailyPnls.map((pnl, idx) => ({
-    dayIndex: idx + 1,
-    pnl,
-    sharePct: totalNetProfit > 0 ? (pnl / totalNetProfit) * 100 : 0,
-    isBestDay: idx === bestDayIndex && bestDayPnl > 0,
-  }))
 
   return {
-    daysCount,
-    totalNetProfit,
-    bestDayPnl,
+    daysCount: cents.length,
+    totalNetProfit: total / 100,
+    bestDayPnl: best / 100,
     bestDayIndex,
-    bestDaySharePct,
+    bestDaySharePct: total > 0 ? best * 100 / total : 0,
     passed,
     additionalProfitNeeded,
-    targetTotalProfit,
-    maxAllowedBestDayAtCurrent,
-    breakdown,
+    targetTotalProfit: target / 100,
+    maxAllowedBestDayAtCurrent: maxAllowed / 100,
+    breakdown: cents.map((day, idx) => ({
+      dayIndex: idx + 1,
+      pnl: day / 100,
+      sharePct: total > 0 ? day * 100 / total : 0,
+      isBestDay: idx === bestDayIndex,
+    })),
   }
 }
 
-export function parseSteppedCaps(raw: string): number[] {
-  if (!raw.trim()) return []
-  return raw
-    .split(/[\s,;]+/)
-    .map((s) => Number(s.replace(/[$,]/g, '').trim()))
-    .filter((n) => Number.isFinite(n) && n >= 0)
+export function parseSteppedCaps(raw: string): (number | null)[] {
+  if (/^[,;]|[,;]\s*[,;]/.test(raw.trim())) throw new RangeError('Missing step')
+  const tokens = raw.trim().split(/[\s,;]+/).filter(Boolean)
+  if (!tokens.length) throw new RangeError('Missing stepped caps')
+  return tokens.map((token) => {
+    if (/^(unlimited|none|∞)$/i.test(token)) return null
+    const cap = Number(token.replace(/^\$/, ''))
+    if (!/^\$?\d+(?:\.\d{1,2})?$/.test(token) || hundredths(cap) <= 0) {
+      throw new RangeError('Invalid stepped cap')
+    }
+    return cap
+  })
 }
 
 export function calculatePayout(input: PayoutInput): PayoutResult {
-  const accountSize = Math.max(0, safeNum(input.accountSize))
-  const currentBalance = Math.max(0, safeNum(input.currentBalance))
-  const safetyNet = Math.max(0, safeNum(input.safetyNet))
-  const splitPct = Math.max(0, Math.min(100, safeNum(input.splitPct, 80)))
-  const maxPayoutCap = Math.max(0, safeNum(input.maxPayoutCap, 0))
-  const cycles = Math.max(1, Math.min(24, Math.floor(safeNum(input.cycles, 1))))
-  const profitPerCycle = safeNum(input.profitPerCycle, 0)
-  const steppedCaps = input.steppedCaps.filter((n) => Number.isFinite(n) && n >= 0)
-
-  const requiredMinBalance = accountSize + safetyNet
-  const currentProfitAboveAccount = currentBalance - accountSize
-  const initialBufferMet = currentBalance >= requiredMinBalance - EPSILON
-  const initialShortfall = Math.max(0, requiredMinBalance - currentBalance)
-
-  const rows: PayoutCycleRow[] = []
-  let runningBalance = currentBalance
-  let cumulativeNet = 0
-
-  for (let i = 0; i < cycles; i++) {
-    const cycle = i + 1
-    const startingBalance = runningBalance
-    const addedProfit = i === 0 ? 0 : profitPerCycle
-    const balanceBeforePayout = startingBalance + addedProfit
-
-    const capForCycle = input.useSteppedCaps
-      ? steppedCaps.length > 0
-        ? steppedCaps[Math.min(i, steppedCaps.length - 1)]
-        : 0
-      : maxPayoutCap
-
-    const rawAvailable = Math.max(0, balanceBeforePayout - requiredMinBalance)
-    const eligibleWithdrawal =
-      capForCycle > 0 ? Math.min(rawAvailable, capForCycle) : rawAvailable
-    const netToTrader = eligibleWithdrawal * (splitPct / 100)
-    const postPayoutBalance = balanceBeforePayout - eligibleWithdrawal
-    cumulativeNet += netToTrader
-
-    const bufferMet = balanceBeforePayout >= requiredMinBalance - EPSILON
-    const shortfallToBuffer = Math.max(0, requiredMinBalance - balanceBeforePayout)
-
-    rows.push({
-      cycle,
-      startingBalance,
-      addedProfit,
-      balanceBeforePayout,
-      requiredMinBalance,
-      capApplied: capForCycle > 0 ? capForCycle : null,
-      eligibleWithdrawal,
-      netToTrader,
-      postPayoutBalance,
-      cumulativeNetToTrader: cumulativeNet,
-      bufferMet,
-      shortfallToBuffer,
-    })
-
-    runningBalance = postPayoutBalance
+  const account = hundredths(input.accountSize)
+  const balance = hundredths(input.currentBalance)
+  const safetyNet = hundredths(input.safetyNet)
+  const split = percentage(input.splitPct)
+  const profit = hundredths(input.profitPerCycle)
+  const { cycles } = input
+  if (account <= 0 || balance < 0 || safetyNet < 0 ||
+      !Number.isInteger(cycles) || cycles < 1 || cycles > 24) {
+    throw new RangeError('Invalid payout parameters')
   }
 
-  const first = rows[0]
+  // The fixed-cap input explicitly labels 0 as uncapped. In a stepped
+  // schedule only an explicit unlimited keyword produces a null entry.
+  const caps = input.useSteppedCaps
+    ? input.steppedCaps
+    : [input.maxPayoutCap === 0 ? null : input.maxPayoutCap]
+  if (!caps.length) throw new RangeError('Missing payout cap')
+  const limits = caps.map((cap) => {
+    if (cap === null) return null
+    if (cap === undefined || cap <= 0) throw new RangeError('Invalid payout cap')
+    return hundredths(cap)
+  })
+
+  const required = account + safetyNet
+  const rows: PayoutCycleRow[] = []
+  let running = balance
+  let cumulativeNet = 0
+  for (let i = 0; i < cycles; i++) {
+    const added = i === 0 ? 0 : profit
+    const before = running + added
+    const cap = limits[Math.min(i, limits.length - 1)]
+    const available = Math.max(0, before - required)
+    const gross = Math.min(available, cap ?? available)
+    const net = Math.round(gross * split / 10000)
+    const after = before - gross
+    cumulativeNet += net
+    rows.push({
+      cycle: i + 1,
+      startingBalance: running / 100,
+      addedProfit: added / 100,
+      balanceBeforePayout: before / 100,
+      requiredMinBalance: required / 100,
+      capApplied: cap === null ? null : cap / 100,
+      eligibleWithdrawal: gross / 100,
+      netToTrader: net / 100,
+      postPayoutBalance: after / 100,
+      cumulativeNetToTrader: cumulativeNet / 100,
+      bufferMet: before >= required,
+      shortfallToBuffer: Math.max(0, required - before) / 100,
+    })
+    running = after
+  }
 
   return {
-    requiredMinBalance,
-    currentProfitAboveAccount,
-    bufferMet: initialBufferMet,
-    shortfallToBuffer: initialShortfall,
-    firstCycleEligible: first ? first.eligibleWithdrawal : 0,
-    firstCycleNetToTrader: first ? first.netToTrader : 0,
-    firstCyclePostBalance: first ? first.postPayoutBalance : currentBalance,
-    totalNetAcrossCycles: cumulativeNet,
+    requiredMinBalance: required / 100,
+    currentProfitAboveAccount: (balance - account) / 100,
+    bufferMet: balance >= required,
+    shortfallToBuffer: Math.max(0, required - balance) / 100,
+    firstCycleEligible: rows[0].eligibleWithdrawal,
+    firstCycleNetToTrader: rows[0].netToTrader,
+    firstCyclePostBalance: rows[0].postPayoutBalance,
+    totalNetAcrossCycles: cumulativeNet / 100,
     rows,
   }
 }

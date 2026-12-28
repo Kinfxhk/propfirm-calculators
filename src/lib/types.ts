@@ -28,10 +28,15 @@ export interface FirmPreset {
   id: FirmId
   name: string
   nameZh: string
+  example: {
+    planStage: Record<Lang, string>
+    illustrationDate: string
+    sourceUrl: string
+  } | null
   accountSize: number
   drawdownType: DrawdownType
   maxDrawdownLimit: number
-  dailyLossLimit: number
+  dailyLossLimit?: number
   consistencyPct: number
   payoutSplitPct: number
   safetyNet: number
@@ -75,6 +80,7 @@ export interface DrawdownResult {
 export interface ConsistencyInput {
   dailyPnls: number[]
   capPct: number
+  comparison?: 'inclusive' | 'strict'
 }
 
 export interface ConsistencyDayBreakdown {
@@ -91,7 +97,7 @@ export interface ConsistencyResult {
   bestDayIndex: number
   bestDaySharePct: number
   passed: boolean
-  additionalProfitNeeded: number
+  additionalProfitNeeded: number | null
   targetTotalProfit: number
   maxAllowedBestDayAtCurrent: number
   breakdown: ConsistencyDayBreakdown[]
@@ -102,8 +108,8 @@ export interface PayoutInput {
   currentBalance: number
   safetyNet: number
   splitPct: number
-  maxPayoutCap: number
-  steppedCaps: number[]
+  maxPayoutCap?: number
+  steppedCaps: (number | null)[]
   useSteppedCaps: boolean
   cycles: number
   profitPerCycle: number

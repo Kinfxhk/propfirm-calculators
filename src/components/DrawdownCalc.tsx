@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react'
 import { calculateDrawdown } from '../lib/calculators'
 import { fmtMoney, fmtPct } from '../lib/format'
+import { readNumber, readOptional, tryInput } from '../lib/inputs'
 import type { Translations } from '../lib/i18n'
 import { FIRM_PRESETS, INSTRUMENT_PRESETS } from '../lib/presets'
 import type { DrawdownType, FirmId, FirmPreset, InstrumentId, Lang } from '../lib/types'
@@ -31,7 +32,7 @@ export function DrawdownCalc({ t, lang }: DrawdownCalcProps) {
     setAccountSize(String(preset.accountSize))
     setDrawdownType(preset.drawdownType)
     setMaxDrawdownLimit(String(preset.maxDrawdownLimit))
-    setDailyLossLimit(String(preset.dailyLossLimit))
+    setDailyLossLimit(String(preset.dailyLossLimit ?? ''))
     setCurrentBalance(String(preset.accountSize + Math.round(preset.maxDrawdownLimit * 0.5)))
     setHighWaterMark('')
     setTodayPnl('0')
@@ -55,20 +56,18 @@ export function DrawdownCalc({ t, lang }: DrawdownCalcProps) {
     }
   }
 
-  const result = useMemo(() => {
-    return calculateDrawdown({
-      accountSize: Number(accountSize) || 0,
-      drawdownType,
-      maxDrawdownLimit: Number(maxDrawdownLimit) || 0,
-      currentBalance: Number(currentBalance) || 0,
-      highWaterMark: highWaterMark.trim() === '' ? undefined : Number(highWaterMark) || 0,
-      dailyLossLimit: Number(dailyLossLimit) || 0,
-      todayPnl: Number(todayPnl) || 0,
-      dollarPerPoint: Number(dollarPerPoint) || 0,
-      stopLossPoints: Number(stopLossPoints) || 0,
-      riskPctOfBuffer: Number(riskPct) || 0,
-    })
-  }, [
+  const result = useMemo(() => tryInput(() => calculateDrawdown({
+    accountSize: readNumber(accountSize),
+    drawdownType,
+    maxDrawdownLimit: readNumber(maxDrawdownLimit),
+    currentBalance: readNumber(currentBalance),
+    highWaterMark: drawdownType === 'static' ? undefined : readOptional(highWaterMark),
+    dailyLossLimit: readOptional(dailyLossLimit),
+    todayPnl: readOptional(todayPnl),
+    dollarPerPoint: readNumber(dollarPerPoint),
+    stopLossPoints: readNumber(stopLossPoints),
+    riskPctOfBuffer: readNumber(riskPct),
+  })), [
     accountSize,
     drawdownType,
     maxDrawdownLimit,
@@ -81,23 +80,18 @@ export function DrawdownCalc({ t, lang }: DrawdownCalcProps) {
     riskPct,
   ])
 
-  const healthPct = Math.max(0, Math.min(100, result.bufferPctOfLimit))
-  const statusClass = result.isBreached
-    ? 'status-danger'
-    : healthPct < 35
-      ? 'status-warn'
-      : 'status-ok'
-  const statusLabel = result.isBreached
+  const daily = readOptional(dailyLossLimit)
+  const invalidDaily = daily !== undefined &&
+    (!Number.isFinite(daily) || daily <= 0 || Math.round(daily * 100) / 100 !== daily)
+  const healthPct = Math.min(100, result?.bufferPctOfLimit ?? 0)
+  const danger = result?.isBreached || result?.dailyRemainingLoss === 0
+  const statusClass = danger ? 'status-danger' : healthPct < 35 ? 'status-warn' : 'status-ok'
+  const statusLabel = result?.isBreached
     ? t.drawdown.results.breachedBadge
-    : healthPct < 35
-      ? t.drawdown.results.cautionBadge
-      : t.drawdown.results.safeBadge
-
-  const meterColor = result.isBreached
-    ? 'var(--danger)'
-    : healthPct < 35
-      ? 'var(--warn)'
-      : 'var(--ok)'
+    : result?.dailyRemainingLoss === 0
+      ? t.drawdown.exhausted
+      : healthPct < 35 ? t.drawdown.results.cautionBadge : t.drawdown.results.safeBadge
+  const meterColor = danger ? 'var(--danger)' : healthPct < 35 ? 'var(--warn)' : 'var(--ok)'
 
   return (
     <div className="panel-body">
@@ -119,8 +113,8 @@ export function DrawdownCalc({ t, lang }: DrawdownCalcProps) {
       />
 
       <div className="calc-grid">
-        <section className="card" aria-label="Drawdown Inputs">
-          <h3 className="card-title">Parameters</h3>
+        <section className="card" aria-label={t.common.parameters}>
+          <h3 className="card-title">{t.common.parameters}</h3>
           <div className="field-grid two-col">
             <div className="field">
               <label htmlFor="dd-account-size">{t.common.accountSize}</label>
@@ -129,7 +123,7 @@ export function DrawdownCalc({ t, lang }: DrawdownCalcProps) {
                 className="input"
                 type="number"
                 min="0"
-                step="1000"
+                step="any"
                 value={accountSize}
                 onChange={(e) => {
                   setSelectedFirm('custom')
@@ -162,7 +156,7 @@ export function DrawdownCalc({ t, lang }: DrawdownCalcProps) {
                 className="input"
                 type="number"
                 min="0"
-                step="100"
+                step="any"
                 value={maxDrawdownLimit}
                 onChange={(e) => {
                   setSelectedFirm('custom')
@@ -178,7 +172,7 @@ export function DrawdownCalc({ t, lang }: DrawdownCalcProps) {
                 className="input"
                 type="number"
                 min="0"
-                step="100"
+                step="any"
                 value={currentBalance}
                 onChange={(e) => setCurrentBalance(e.target.value)}
               />
@@ -186,17 +180,17 @@ export function DrawdownCalc({ t, lang }: DrawdownCalcProps) {
 
             <div className="field">
               <label htmlFor="dd-hwm">
-                <span>{t.drawdown.highWaterMark}</span>
+                <span>{drawdownType === 'eod' ? t.drawdown.eodPeak
+                  : drawdownType === 'intraday' ? t.drawdown.intradayPeak : t.drawdown.highWaterMark}</span>
                 <span className="field-hint">{t.common.optional}</span>
               </label>
               <input
                 id="dd-hwm"
                 className="input"
-                type="number"
-                min="0"
-                step="100"
+                type="text"
+                inputMode="decimal"
                 disabled={drawdownType === 'static'}
-                placeholder={drawdownType === 'static' ? '—' : accountSize}
+                placeholder={drawdownType === 'static' ? '—' : t.common.optional}
                 value={drawdownType === 'static' ? '' : highWaterMark}
                 onChange={(e) => setHighWaterMark(e.target.value)}
               />
@@ -211,15 +205,17 @@ export function DrawdownCalc({ t, lang }: DrawdownCalcProps) {
               <input
                 id="dd-daily-limit"
                 className="input"
-                type="number"
-                min="0"
-                step="50"
+                type="text"
+                inputMode="decimal"
+                aria-invalid={invalidDaily}
+                aria-describedby="dd-daily-hint"
                 value={dailyLossLimit}
                 onChange={(e) => {
                   setSelectedFirm('custom')
                   setDailyLossLimit(e.target.value)
                 }}
               />
+              <span id="dd-daily-hint" className="field-hint">{t.drawdown.dailyHint}</span>
             </div>
 
             <div className="field">
@@ -230,8 +226,8 @@ export function DrawdownCalc({ t, lang }: DrawdownCalcProps) {
               <input
                 id="dd-today-pnl"
                 className="input"
-                type="number"
-                step="50"
+                type="text"
+                inputMode="decimal"
                 value={todayPnl}
                 onChange={(e) => setTodayPnl(e.target.value)}
               />
@@ -263,8 +259,8 @@ export function DrawdownCalc({ t, lang }: DrawdownCalcProps) {
                 id="dd-point-val"
                 className="input"
                 type="number"
-                min="0.1"
-                step="0.5"
+                min="0.01"
+                step="any"
                 value={dollarPerPoint}
                 onChange={(e) => {
                   setInstrument('CUSTOM')
@@ -279,8 +275,8 @@ export function DrawdownCalc({ t, lang }: DrawdownCalcProps) {
                 id="dd-sl-pts"
                 className="input"
                 type="number"
-                min="0.25"
-                step="1"
+                min="0.01"
+                step="any"
                 value={stopLossPoints}
                 onChange={(e) => setStopLossPoints(e.target.value)}
               />
@@ -292,9 +288,9 @@ export function DrawdownCalc({ t, lang }: DrawdownCalcProps) {
                 id="dd-risk-pct"
                 className="input"
                 type="number"
-                min="1"
+                min="0"
                 max="100"
-                step="1"
+                step="any"
                 value={riskPct}
                 onChange={(e) => setRiskPct(e.target.value)}
               />
@@ -302,62 +298,69 @@ export function DrawdownCalc({ t, lang }: DrawdownCalcProps) {
           </div>
         </section>
 
-        <section className="card" aria-label="Drawdown Results">
-          <h3 className="card-title">Output</h3>
-          <div className="kpi-grid">
-            <div className="kpi-box hero">
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-                <span className="kpi-label">{t.drawdown.results.buffer}</span>
-                <span className={`status-badge ${statusClass}`}>{statusLabel}</span>
-              </div>
-              <div className="kpi-value">
-                {fmtMoney(result.bufferDollars, 0)}{' '}
-                <span style={{ fontSize: '1rem', fontWeight: 600, color: 'var(--text-secondary)' }}>
-                  ({fmtPct(result.bufferPctOfLimit, 1)} of limit · {fmtPct(result.bufferPctOfBalance, 2)} of bal)
-                </span>
-              </div>
-              <div className="meter-track" aria-hidden="true">
-                <div
-                  className="meter-fill"
-                  style={{ width: `${healthPct}%`, backgroundColor: meterColor }}
-                />
-              </div>
-            </div>
+        <section className="card" aria-label={t.common.output}>
+          <h3 className="card-title">{t.common.output}</h3>
+          {!result ? (
+            <p className="text-danger" role="alert">{invalidDaily ? t.drawdown.invalidDaily : t.drawdown.invalid}</p>
+          ) : (
+            <>
+              <p className="result-note">{t.drawdown.note}</p>
+              <div className="kpi-grid">
+                <div className="kpi-box hero">
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                    <span className="kpi-label">{t.drawdown.results.buffer}</span>
+                    <span className={`status-badge ${statusClass}`}>{statusLabel}</span>
+                  </div>
+                  <div className="kpi-value">
+                    {fmtMoney(result.bufferDollars, 2)}{' '}
+                    <span style={{ fontSize: '1rem', fontWeight: 600, color: 'var(--text-secondary)' }}>
+                      ({fmtPct(result.bufferPctOfLimit, 1)} {t.drawdown.ofLimit} · {fmtPct(result.bufferPctOfBalance, 2)} {t.drawdown.ofBalance})
+                    </span>
+                  </div>
+                  <div className="meter-track" aria-hidden="true">
+                    <div
+                      className="meter-fill"
+                      style={{ width: `${healthPct}%`, backgroundColor: meterColor }}
+                    />
+                  </div>
+                </div>
 
-            <div className="kpi-box">
-              <span className="kpi-label">{t.drawdown.results.breachLevel}</span>
-              <span className="kpi-value text-danger">{fmtMoney(result.breachLevel, 0)}</span>
-              <span className="kpi-sub">
-                {t.drawdown.results.effectiveHwm}: {fmtMoney(result.effectiveHighWaterMark, 0)}
-              </span>
-            </div>
+                <div className="kpi-box">
+                  <span className="kpi-label">{t.drawdown.results.breachLevel}</span>
+                  <span className="kpi-value text-danger">{fmtMoney(result.breachLevel, 2)}</span>
+                  <span className="kpi-sub">
+                    {t.drawdown.results.effectiveHwm}: {fmtMoney(result.effectiveHighWaterMark, 2)}
+                  </span>
+                </div>
 
-            <div className="kpi-box">
-              <span className="kpi-label">{t.drawdown.results.dailyRemaining}</span>
-              <span className="kpi-value">
-                {result.dailyRemainingLoss === null
-                  ? t.drawdown.results.noDailyLimit
-                  : fmtMoney(result.dailyRemainingLoss, 0)}
-              </span>
-              <span className="kpi-sub">
-                {Number(dailyLossLimit) > 0 ? `DLL: ${fmtMoney(Number(dailyLossLimit), 0)}` : '—'}
-              </span>
-            </div>
+                <div className="kpi-box">
+                  <span className="kpi-label">{t.drawdown.results.dailyRemaining}</span>
+                  <span className="kpi-value">
+                    {result.dailyRemainingLoss === null
+                      ? t.drawdown.results.noDailyLimit
+                      : fmtMoney(result.dailyRemainingLoss, 2)}
+                  </span>
+                  <span className="kpi-sub">
+                    {Number(dailyLossLimit) > 0 ? `DLL: ${fmtMoney(Number(dailyLossLimit), 2)}` : '—'}
+                  </span>
+                </div>
 
-            <div className="kpi-box hero">
-              <span className="kpi-label">{t.drawdown.results.maxContracts}</span>
-              <div className="kpi-value">
-                {result.suggestedMaxContracts}{' '}
-                <span style={{ fontSize: '1rem', fontWeight: 600 }}>
-                  {t.drawdown.results.contractsUnit} ({instrument})
-                </span>
+                <div className="kpi-box hero">
+                  <span className="kpi-label">{t.drawdown.results.maxContracts}</span>
+                  <div className="kpi-value">
+                    {result.suggestedMaxContracts}{' '}
+                    <span style={{ fontSize: '1rem', fontWeight: 600 }}>
+                      {t.drawdown.results.contractsUnit} ({instrument})
+                    </span>
+                  </div>
+                  <span className="kpi-sub">
+                    {t.drawdown.results.riskBudget}: {fmtMoney(result.riskBudgetDollars, 2)} ·{' '}
+                    {t.drawdown.results.riskPerContract}: {fmtMoney(result.riskPerContractDollars, 2)}
+                  </span>
+                </div>
               </div>
-              <span className="kpi-sub">
-                {t.drawdown.results.riskBudget}: {fmtMoney(result.riskBudgetDollars, 2)} ·{' '}
-                {t.drawdown.results.riskPerContract}: {fmtMoney(result.riskPerContractDollars, 2)}
-              </span>
-            </div>
-          </div>
+            </>
+          )}
         </section>
       </div>
     </div>

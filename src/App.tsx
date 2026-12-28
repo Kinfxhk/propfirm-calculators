@@ -283,7 +283,7 @@ export function App() {
       </main>
 
       <footer className="app-footer">
-        <span>{t.common.clientSideNote}</span>
+        <span>{t.common.clientSideNote} {t.common.illustrative}</span>
         <a
           href="https://github.com/Kinfxhk/propfirm-calculators"
           target="_blank"

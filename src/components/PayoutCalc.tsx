@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react'
 import { calculatePayout, parseSteppedCaps } from '../lib/calculators'
 import { fmtMoney } from '../lib/format'
+import { readNumber, tryInput } from '../lib/inputs'
 import type { Translations } from '../lib/i18n'
 import { FIRM_PRESETS } from '../lib/presets'
 import type { FirmId, FirmPreset, Lang } from '../lib/types'
@@ -11,6 +12,7 @@ interface PayoutCalcProps {
   lang: Lang
 }
 
+const SAMPLE_CAPS = '1500, 2000, 2500, 3000'
 const QUICK_SPLITS = [80, 90, 100]
 
 export function PayoutCalc({ t, lang }: PayoutCalcProps) {
@@ -21,13 +23,15 @@ export function PayoutCalc({ t, lang }: PayoutCalcProps) {
   const [splitPct, setSplitPct] = useState<string>('90')
   const [maxPayoutCap, setMaxPayoutCap] = useState<string>('2000')
   const [useSteppedCaps, setUseSteppedCaps] = useState<boolean>(false)
-  const [steppedCapsRaw, setSteppedCapsRaw] = useState<string>('1500, 2000, 2500, 3000')
+  const [steppedCapsRaw, setSteppedCapsRaw] = useState<string>(SAMPLE_CAPS)
   const [cycles, setCycles] = useState<string>('4')
   const [profitPerCycle, setProfitPerCycle] = useState<string>('2000')
 
   const handleFirmSelect = (preset: FirmPreset) => {
     setSelectedFirm(preset.id)
     if (preset.id === 'custom') return
+    setUseSteppedCaps(false)
+    setSteppedCapsRaw(SAMPLE_CAPS)
     setAccountSize(String(preset.accountSize))
     setSafetyNet(String(preset.safetyNet))
     setSplitPct(String(preset.payoutSplitPct))
@@ -39,31 +43,30 @@ export function PayoutCalc({ t, lang }: PayoutCalcProps) {
     const tradeify = FIRM_PRESETS[0]
     handleFirmSelect(tradeify)
     setCurrentBalance('54500')
-    setUseSteppedCaps(false)
-    setSteppedCapsRaw('1500, 2000, 2500, 3000')
     setCycles('4')
     setProfitPerCycle('2000')
   }
 
-  const result = useMemo(() => {
-    return calculatePayout({
-      accountSize: Number(accountSize) || 0,
-      currentBalance: Number(currentBalance) || 0,
-      safetyNet: Number(safetyNet) || 0,
-      splitPct: Number(splitPct) || 0,
-      maxPayoutCap: Number(maxPayoutCap) || 0,
-      steppedCaps: parseSteppedCaps(steppedCapsRaw),
-      useSteppedCaps,
-      cycles: Number(cycles) || 1,
-      profitPerCycle: Number(profitPerCycle) || 0,
-    })
-  }, [
+  const steps = useMemo(() => useSteppedCaps
+    ? tryInput(() => parseSteppedCaps(steppedCapsRaw))
+    : [], [useSteppedCaps, steppedCapsRaw])
+  const result = useMemo(() => tryInput(() => calculatePayout({
+    accountSize: readNumber(accountSize),
+    currentBalance: readNumber(currentBalance),
+    safetyNet: readNumber(safetyNet),
+    splitPct: readNumber(splitPct),
+    maxPayoutCap: readNumber(maxPayoutCap),
+    steppedCaps: steps ?? [],
+    useSteppedCaps,
+    cycles: readNumber(cycles),
+    profitPerCycle: readNumber(profitPerCycle),
+  })), [
     accountSize,
     currentBalance,
     safetyNet,
     splitPct,
     maxPayoutCap,
-    steppedCapsRaw,
+    steps,
     useSteppedCaps,
     cycles,
     profitPerCycle,
@@ -89,8 +92,8 @@ export function PayoutCalc({ t, lang }: PayoutCalcProps) {
       />
 
       <div className="calc-grid">
-        <section className="card" aria-label="Payout Inputs">
-          <h3 className="card-title">Parameters</h3>
+        <section className="card" aria-label={t.common.parameters}>
+          <h3 className="card-title">{t.common.parameters}</h3>
           <div className="field-grid two-col">
             <div className="field">
               <label htmlFor="po-account-size">{t.common.accountSize}</label>
@@ -99,7 +102,7 @@ export function PayoutCalc({ t, lang }: PayoutCalcProps) {
                 className="input"
                 type="number"
                 min="0"
-                step="1000"
+                step="any"
                 value={accountSize}
                 onChange={(e) => {
                   setSelectedFirm('custom')
@@ -115,7 +118,7 @@ export function PayoutCalc({ t, lang }: PayoutCalcProps) {
                 className="input"
                 type="number"
                 min="0"
-                step="100"
+                step="any"
                 value={currentBalance}
                 onChange={(e) => setCurrentBalance(e.target.value)}
               />
@@ -128,7 +131,7 @@ export function PayoutCalc({ t, lang }: PayoutCalcProps) {
                 className="input"
                 type="number"
                 min="0"
-                step="100"
+                step="any"
                 value={safetyNet}
                 onChange={(e) => {
                   setSelectedFirm('custom')
@@ -162,7 +165,7 @@ export function PayoutCalc({ t, lang }: PayoutCalcProps) {
                 type="number"
                 min="0"
                 max="100"
-                step="1"
+                step="any"
                 value={splitPct}
                 onChange={(e) => {
                   setSelectedFirm('custom')
@@ -180,7 +183,10 @@ export function PayoutCalc({ t, lang }: PayoutCalcProps) {
                 <input
                   type="checkbox"
                   checked={useSteppedCaps}
-                  onChange={(e) => setUseSteppedCaps(e.target.checked)}
+                  onChange={(e) => {
+                    setSelectedFirm('custom')
+                    setUseSteppedCaps(e.target.checked)
+                  }}
                 />
                 <span>{t.payout.useSteppedCaps}</span>
               </label>
@@ -193,7 +199,7 @@ export function PayoutCalc({ t, lang }: PayoutCalcProps) {
                     className="input"
                     type="number"
                     min="0"
-                    step="100"
+                    step="any"
                     value={maxPayoutCap}
                     onChange={(e) => {
                       setSelectedFirm('custom')
@@ -208,6 +214,7 @@ export function PayoutCalc({ t, lang }: PayoutCalcProps) {
                     id="po-stepped-caps"
                     className="input mono"
                     type="text"
+                    aria-invalid={!steps}
                     value={steppedCapsRaw}
                     onChange={(e) => setSteppedCapsRaw(e.target.value)}
                   />
@@ -236,7 +243,7 @@ export function PayoutCalc({ t, lang }: PayoutCalcProps) {
                 id="po-profit-cycle"
                 className="input"
                 type="number"
-                step="100"
+                step="any"
                 value={profitPerCycle}
                 onChange={(e) => setProfitPerCycle(e.target.value)}
               />
@@ -244,74 +251,85 @@ export function PayoutCalc({ t, lang }: PayoutCalcProps) {
           </div>
         </section>
 
-        <section className="card" aria-label="Payout Results">
-          <h3 className="card-title">Output</h3>
-          <div className="kpi-grid">
-            <div className="kpi-box hero">
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                <span className="kpi-label">{t.payout.results.netToTrader} (Cycle 1)</span>
-                <span
-                  className={`status-badge ${result.bufferMet ? 'status-ok' : 'status-warn'}`}
-                >
-                  {result.bufferMet
-                    ? t.payout.results.bufferMet
-                    : `${t.payout.results.bufferShortfall}: ${fmtMoney(result.shortfallToBuffer, 0)}`}
-                </span>
+        <section className="card" aria-label={t.common.output}>
+          <h3 className="card-title">{t.common.output}</h3>
+          {!result ? (
+            <p className="text-danger" role="alert">{!steps ? t.payout.invalidCaps : t.payout.invalid}</p>
+          ) : (
+            <>
+              <p className="result-note">{t.payout.note}</p>
+              <div className="kpi-grid">
+                <div className="kpi-box hero">
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                    <span className="kpi-label">{t.payout.results.netToTrader} ({t.payout.firstCycle})</span>
+                    <span
+                      className={`status-badge ${result.bufferMet ? 'status-ok' : 'status-warn'}`}
+                    >
+                      {result.bufferMet
+                        ? t.payout.results.bufferMet
+                        : `${t.payout.results.bufferShortfall}: ${fmtMoney(result.shortfallToBuffer, 2)}`}
+                    </span>
+                  </div>
+                  <div className="kpi-value text-ok">
+                    {fmtMoney(result.firstCycleNetToTrader, 2)}
+                  </div>
+                  <span className="kpi-sub">
+                    {t.payout.results.requiredMinBalance}: {fmtMoney(result.requiredMinBalance, 2)}
+                  </span>
+                </div>
+
+                <div className="kpi-box">
+                  <span className="kpi-label">{t.payout.results.eligibleWithdrawal} ({t.payout.firstCycle})</span>
+                  <span className="kpi-value">{fmtMoney(result.firstCycleEligible, 2)}</span>
+                </div>
+
+                <div className="kpi-box">
+                  <span className="kpi-label">{t.payout.results.postPayoutBalance} ({t.payout.firstCycle})</span>
+                  <span className="kpi-value">{fmtMoney(result.firstCyclePostBalance, 2)}</span>
+                </div>
+
+                <div className="kpi-box hero">
+                  <span className="kpi-label">
+                    {t.payout.results.totalNetAcrossCycles} ({result.rows.length})
+                  </span>
+                  <span className="kpi-value text-ok">{fmtMoney(result.totalNetAcrossCycles, 2)}</span>
+                </div>
               </div>
-              <div className="kpi-value text-ok">
-                {fmtMoney(result.firstCycleNetToTrader, 2)}
+
+              <div className="table-scroll">
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th>{t.payout.results.cycleCol}</th>
+                      <th>{t.payout.results.startBalCol}</th>
+                      <th>{t.payout.results.addedProfitCol}</th>
+                      <th>{t.payout.results.capCol}</th>
+                      <th>{t.payout.results.eligibleCol}</th>
+                      <th>{t.payout.results.netCol}</th>
+                      <th>{t.payout.results.postBalCol}</th>
+                      <th>{t.payout.results.cumNetCol}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {result.rows.map((row) => (
+                      <tr key={row.cycle}>
+                        <td className="mono">#{row.cycle}</td>
+                        <td className="num">{fmtMoney(row.startingBalance, 2)}</td>
+                        <td className="num">{fmtMoney(row.addedProfit, 2)}</td>
+                        <td className="num">
+                          {row.capApplied === null ? t.common.noCap : fmtMoney(row.capApplied, 2)}
+                        </td>
+                        <td className="num">{fmtMoney(row.eligibleWithdrawal, 2)}</td>
+                        <td className="num text-ok">{fmtMoney(row.netToTrader, 2)}</td>
+                        <td className="num">{fmtMoney(row.postPayoutBalance, 2)}</td>
+                        <td className="num">{fmtMoney(row.cumulativeNetToTrader, 2)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
               </div>
-              <span className="kpi-sub">
-                {t.payout.results.eligibleWithdrawal}: {fmtMoney(result.firstCycleEligible, 0)} ·{' '}
-                {t.payout.results.requiredMinBalance}: {fmtMoney(result.requiredMinBalance, 0)}
-              </span>
-            </div>
-
-            <div className="kpi-box">
-              <span className="kpi-label">{t.payout.results.postPayoutBalance}</span>
-              <span className="kpi-value">{fmtMoney(result.firstCyclePostBalance, 0)}</span>
-            </div>
-
-            <div className="kpi-box">
-              <span className="kpi-label">
-                {t.payout.results.totalNetAcrossCycles} ({result.rows.length})
-              </span>
-              <span className="kpi-value text-ok">{fmtMoney(result.totalNetAcrossCycles, 0)}</span>
-            </div>
-          </div>
-
-          <div className="table-scroll">
-            <table className="data-table">
-              <thead>
-                <tr>
-                  <th>{t.payout.results.cycleCol}</th>
-                  <th>{t.payout.results.startBalCol}</th>
-                  <th>{t.payout.results.addedProfitCol}</th>
-                  <th>{t.payout.results.capCol}</th>
-                  <th>{t.payout.results.eligibleCol}</th>
-                  <th>{t.payout.results.netCol}</th>
-                  <th>{t.payout.results.postBalCol}</th>
-                  <th>{t.payout.results.cumNetCol}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {result.rows.map((row) => (
-                  <tr key={row.cycle}>
-                    <td className="mono">#{row.cycle}</td>
-                    <td className="num">{fmtMoney(row.startingBalance, 0)}</td>
-                    <td className="num">{fmtMoney(row.addedProfit, 0)}</td>
-                    <td className="num">
-                      {row.capApplied === null ? t.common.noCap : fmtMoney(row.capApplied, 0)}
-                    </td>
-                    <td className="num">{fmtMoney(row.eligibleWithdrawal, 0)}</td>
-                    <td className="num text-ok">{fmtMoney(row.netToTrader, 0)}</td>
-                    <td className="num">{fmtMoney(row.postPayoutBalance, 0)}</td>
-                    <td className="num">{fmtMoney(row.cumulativeNetToTrader, 0)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+            </>
+          )}
         </section>
       </div>
     </div>
