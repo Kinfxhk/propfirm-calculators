@@ -145,3 +145,133 @@ test('Presets: no blacklisted prop firms present', () => {
     assert.equal(serialized.includes(banned), false, `Found banned firm: ${banned}`)
   }
 })
+
+const drawdown = {
+  accountSize: 50000, maxDrawdownLimit: 2000, currentBalance: 50000, highWaterMark: 50000,
+  drawdownType: 'eod' as const, dailyLossLimit: 1000, todayPnl: -1000,
+  dollarPerPoint: 2, stopLossPoints: 20, riskPctOfBuffer: 10,
+}
+
+test('Drawdown: exhausted or nearly exhausted daily allowance constrains sizing', () => {
+  for (const [todayPnl, budget, contracts] of [
+    [-1100, 0, 0], [-1000, 0, 0], [-961, 39, 0], [-960, 40, 0],
+    [-959.99, 40.01, 1], [-920, 80, 1], [-910, 90, 2], [500, 200, 5],
+  ]) {
+    const r = calculateDrawdown({ ...drawdown, todayPnl })
+    assert.equal(r.riskBudgetDollars, budget)
+    assert.equal(r.suggestedMaxContracts, contracts)
+  }
+})
+
+test('Drawdown: omitted limit leaves risk budget intact, invalid limits stop calculation', () => {
+  const r = calculateDrawdown({ ...drawdown, dailyLossLimit: undefined })
+  assert.equal(r.dailyRemainingLoss, null)
+  assert.equal(r.riskBudgetDollars, 200)
+  assert.equal(r.suggestedMaxContracts, 5)
+  for (const dailyLossLimit of [0, -1, NaN, Infinity]) {
+    assert.throws(() => calculateDrawdown({ ...drawdown, dailyLossLimit }), RangeError)
+  }
+})
+
+test('Drawdown: even 100% risk must leave room above the floor', () => {
+  const input = { ...drawdown, riskPctOfBuffer: 100, dailyLossLimit: undefined }
+  assert.equal(calculateDrawdown(input).suggestedMaxContracts, 49)
+  assert.equal(calculateDrawdown({ ...input, currentBalance: 48000 }).suggestedMaxContracts, 0)
+  assert.equal(calculateDrawdown({ ...input, currentBalance: 48000.10, dollarPerPoint: 0.10,
+    stopLossPoints: 1 }).suggestedMaxContracts, 0)
+})
+
+test('Drawdown: only intraday advances with an unconfirmed peak', () => {
+  const input = { ...drawdown, currentBalance: 51500 }
+  for (const [drawdownType, expected] of [['eod', 48000], ['intraday', 49500], ['static', 48000]] as const) {
+    assert.equal(calculateDrawdown({ ...input, drawdownType }).breachLevel, expected)
+  }
+  assert.equal(calculateDrawdown({ ...input, highWaterMark: undefined }).breachLevel, 49500)
+  assert.equal(calculateDrawdown({ ...input, highWaterMark: 49000 }).breachLevel, 48000)
+})
+
+const payout = {
+  accountSize: 50000, currentBalance: 54500, safetyNet: 2100, splitPct: 90,
+  useSteppedCaps: true, steppedCaps: [1500, 2000], cycles: 3, profitPerCycle: 3000,
+}
+
+test('Payout: final step repeats even with trailing separators', () => {
+  for (const raw of ['1500, 2000', '1500, 2000 ', '1500, 2000,', ' 1500; 2000, \n']) {
+    const steppedCaps = parseSteppedCaps(raw)
+    assert.deepEqual(steppedCaps, [1500, 2000])
+    const third = calculatePayout({ ...payout, steppedCaps }).rows[2]
+    assert.equal(third.eligibleWithdrawal, 2000)
+    assert.equal(third.netToTrader, 1800)
+    assert.equal(third.postPayoutBalance, 55000)
+  }
+})
+
+test('Payout: invalid steps cannot silently remove a cap or shift the schedule', () => {
+  for (const raw of ['', ' , ; ', '1500, -1', '0', '1500, oops, 2000', 'Infinity', '$']) {
+    assert.throws(() => parseSteppedCaps(raw), RangeError)
+  }
+  for (const steppedCaps of [[], [0], [-1], [NaN]]) {
+    assert.throws(() => calculatePayout({ ...payout, steppedCaps }), RangeError)
+  }
+  for (const unlimited of ['unlimited', 'None', '∞']) {
+    const steppedCaps = parseSteppedCaps('1500, 2000, ' + unlimited)
+    const third = calculatePayout({ ...payout, steppedCaps }).rows[2]
+    assert.equal(third.capApplied, null)
+    assert.equal(third.eligibleWithdrawal, 4900)
+  }
+})
+
+test('Payout: shortfalls and losing cycles never produce negative withdrawals', () => {
+  const r = calculatePayout({ ...payout, currentBalance: 52000, profitPerCycle: -500 })
+  assert.equal(r.shortfallToBuffer, 100)
+  assert.equal(r.firstCycleEligible, 0)
+  assert.equal(r.rows[2].shortfallToBuffer, 1100)
+  assert.equal(r.rows[2].postPayoutBalance, 51000)
+  assert.equal(r.totalNetAcrossCycles, 0)
+})
+
+test('Payout: trader split does not change the gross deduction', () => {
+  for (const splitPct of [0, 100]) {
+    const r = calculatePayout({ ...payout, splitPct })
+    assert.equal(r.firstCycleEligible, 1500)
+    assert.equal(r.firstCycleNetToTrader, splitPct === 0 ? 0 : 1500)
+    assert.equal(r.firstCyclePostBalance, 53000)
+  }
+})
+
+test('Consistency: currency grouping is explicit, plain commas separate days', () => {
+  assert.deepEqual(parseDailyPnlInput('$1,200 -400'), [1200, -400])
+  assert.deepEqual(parseDailyPnlInput('$1,200.50, -$400'), [1200.5, -400])
+  assert.deepEqual(parseDailyPnlInput('-$1,200,500.25; +$400'), [-1200500.25, 400])
+  assert.deepEqual(parseDailyPnlInput('1,200,300,-20'), [1, 200, 300, -20])
+  assert.throws(() => parseDailyPnlInput('500, oops, -400'), RangeError)
+})
+
+test('Consistency: retain ratios above 100%, no green zero without positive profit', () => {
+  assert.equal(calculateConsistency({ dailyPnls: [200, -100], capPct: 30 }).bestDaySharePct, 200)
+  for (const dailyPnls of [[], [0], [-100], [500, -600], [500, -500]]) {
+    const r = calculateConsistency({ dailyPnls, capPct: 30 })
+    assert.equal(r.passed, false)
+    assert.notEqual(r.additionalProfitNeeded, 0)
+  }
+  assert.throws(() => calculateConsistency({ dailyPnls: [100], capPct: NaN }), RangeError)
+})
+
+test('Consistency: minimum additional cents pass on back-substitution with best unchanged', () => {
+  const r = calculateConsistency({ dailyPnls: [100], capPct: 30 })
+  assert.equal(r.additionalProfitNeeded, 233.34)
+  assert.equal(r.targetTotalProfit, 333.34)
+  for (const [last, passed] of [[33.34, true], [33.33, false]] as const) {
+    assert.equal(calculateConsistency({ dailyPnls: [100, 100, 100, last], capPct: 30 }).passed, passed)
+  }
+})
+
+test('Consistency: strict comparison needs one extra cent at equality', () => {
+  const input = { dailyPnls: [100, 100], capPct: 50 }
+  assert.equal(calculateConsistency({ ...input, comparison: 'inclusive' }).passed, true)
+  const r = calculateConsistency({ ...input, comparison: 'strict' })
+  assert.equal(r.passed, false)
+  assert.equal(r.additionalProfitNeeded, 0.01)
+  assert.equal(calculateConsistency({ ...input, dailyPnls: [100, 100, 0.01], comparison: 'strict' }).passed, true)
+  assert.equal(calculateConsistency({ dailyPnls: [0.07, 0.07], capPct: 50 }).additionalProfitNeeded, 0)
+})
