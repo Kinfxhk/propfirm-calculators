@@ -7,6 +7,8 @@ import {
   parseDailyPnlInput,
   parseSteppedCaps,
 } from './calculators.ts'
+import { fmtShare } from './format.ts'
+import { readNumber, readOptional, tryInput } from './inputs.ts'
 import { FIRM_PRESETS } from './presets.ts'
 
 test('Drawdown: EOD Trailing with profit above account size', () => {
@@ -274,4 +276,40 @@ test('Consistency: strict comparison needs one extra cent at equality', () => {
   assert.equal(r.additionalProfitNeeded, 0.01)
   assert.equal(calculateConsistency({ ...input, dailyPnls: [100, 100, 0.01], comparison: 'strict' }).passed, true)
   assert.equal(calculateConsistency({ dailyPnls: [0.07, 0.07], capPct: 50 }).additionalProfitNeeded, 0)
+})
+
+test('Forms: only empty optional fields are omitted, invalid values suppress results', () => {
+  assert.equal(readOptional('  '), undefined)
+  assert.equal(readOptional('0'), 0)
+  for (const raw of ['0', '-20', 'invalid', '0.001']) {
+    const dailyLossLimit = readOptional(raw)
+    assert.equal(tryInput(() => calculateDrawdown({ ...drawdown, dailyLossLimit })), null)
+  }
+  const capPct = readNumber('')
+  assert.equal(tryInput(() => calculateConsistency({ dailyPnls: [100], capPct })), null)
+  assert.equal(calculateConsistency({ dailyPnls: [100], capPct: 0 }).additionalProfitNeeded, null)
+})
+
+test('Consistency: a rounded percentage must not hide the side of the cap', () => {
+  assert.equal(fmtShare(10000 / 333.33, 30), '> 30.00%')
+  assert.equal(fmtShare(10000 / 333.34, 30), '< 30.00%')
+  assert.equal(fmtShare(30, 30), '30.00%')
+  assert.equal(fmtShare(200, 30), '200.00%')
+})
+
+test('Payout: a fixed cap ignores old steps and only an explicit zero disables it', () => {
+  const fixed = { ...payout, useSteppedCaps: false, maxPayoutCap: 2000 }
+  assert.equal(calculatePayout(fixed).firstCycleEligible, 2000)
+  assert.equal(calculatePayout({ ...fixed, maxPayoutCap: 0 }).firstCycleEligible, 2400)
+  assert.throws(() => calculatePayout({ ...fixed, maxPayoutCap: NaN }), RangeError)
+})
+
+test('Presets: every firm example includes a date, bilingual scope and reference', () => {
+  for (const preset of FIRM_PRESETS.filter((firm) => firm.id !== 'custom')) {
+    assert.ok(preset.example)
+    assert.match(preset.example.illustrationDate, /^\d{4}-\d{2}-\d{2}$/)
+    assert.ok(preset.example.planStage.en && preset.example.planStage['zh-HK'])
+    assert.equal(new URL(preset.example.sourceUrl).protocol, 'https:')
+    assert.ok(preset.dailyLossLimit === undefined || preset.dailyLossLimit > 0)
+  }
 })

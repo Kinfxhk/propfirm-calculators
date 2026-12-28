@@ -28,10 +28,15 @@ export interface FirmPreset {
   id: FirmId
   name: string
   nameZh: string
+  example: {
+    planStage: Record<Lang, string>
+    illustrationDate: string
+    sourceUrl: string
+  } | null
   accountSize: number
   drawdownType: DrawdownType
   maxDrawdownLimit: number
-  dailyLossLimit: number
+  dailyLossLimit?: number
   consistencyPct: number
   payoutSplitPct: number
   safetyNet: number

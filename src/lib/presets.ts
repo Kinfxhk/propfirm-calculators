@@ -1,8 +1,18 @@
 import type { FirmPreset, InstrumentPreset } from './types'
 
+// Reference links are for checking terms. The date identifies this example set.
+function example(sourceUrl: string) {
+  return {
+    planStage: { en: 'Generic plan · Stage unspecified', 'zh-HK': '通用方案 · 未指定階段' },
+    illustrationDate: '2026-12-28',
+    sourceUrl,
+  }
+}
+
 export const FIRM_PRESETS: FirmPreset[] = [
   {
     id: 'tradeify',
+    example: example('https://help.tradeify.co/'),
     name: 'Tradeify (50K)',
     nameZh: 'Tradeify (50K)',
     accountSize: 50000,
@@ -16,12 +26,12 @@ export const FIRM_PRESETS: FirmPreset[] = [
   },
   {
     id: 'tpt',
+    example: example('https://takeprofittraderhelp.zendesk.com/hc/en-us'),
     name: 'Take Profit Trader (50K)',
     nameZh: 'Take Profit Trader (50K)',
     accountSize: 50000,
     drawdownType: 'eod',
     maxDrawdownLimit: 2000,
-    dailyLossLimit: 0,
     consistencyPct: 50,
     payoutSplitPct: 80,
     safetyNet: 2000,
@@ -29,12 +39,12 @@ export const FIRM_PRESETS: FirmPreset[] = [
   },
   {
     id: 'apex',
+    example: example('https://apextraderfunding.com/help-center/'),
     name: 'Apex (50K)',
     nameZh: 'Apex (50K)',
     accountSize: 50000,
     drawdownType: 'intraday',
     maxDrawdownLimit: 2500,
-    dailyLossLimit: 0,
     consistencyPct: 30,
     payoutSplitPct: 100,
     safetyNet: 2600,
@@ -42,6 +52,7 @@ export const FIRM_PRESETS: FirmPreset[] = [
   },
   {
     id: 'lucid',
+    example: example('https://support.lucidtrading.com/'),
     name: 'Lucid (50K)',
     nameZh: 'Lucid (50K)',
     accountSize: 50000,
@@ -55,6 +66,7 @@ export const FIRM_PRESETS: FirmPreset[] = [
   },
   {
     id: 'mfp',
+    example: example('https://myfundedperpetuals.com/faq'),
     name: 'MyFundedPerps (50K)',
     nameZh: 'MyFundedPerps (50K)',
     accountSize: 50000,
@@ -68,6 +80,7 @@ export const FIRM_PRESETS: FirmPreset[] = [
   },
   {
     id: 'vest',
+    example: example('https://www.vestmarkets.com/'),
     name: 'Vest (50K)',
     nameZh: 'Vest (50K)',
     accountSize: 50000,
@@ -81,6 +94,7 @@ export const FIRM_PRESETS: FirmPreset[] = [
   },
   {
     id: 'ftmo',
+    example: example('https://ftmo.com/en/faq/'),
     name: 'FTMO (100K)',
     nameZh: 'FTMO (100K)',
     accountSize: 100000,
@@ -94,6 +108,7 @@ export const FIRM_PRESETS: FirmPreset[] = [
   },
   {
     id: 'custom',
+    example: null,
     name: 'Custom',
     nameZh: '自訂',
     accountSize: 50000,

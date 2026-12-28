@@ -113,7 +113,7 @@ export function calculateConsistency(input: ConsistencyInput): ConsistencyResult
     totalNetProfit: total / 100,
     bestDayPnl: best / 100,
     bestDayIndex,
-    bestDaySharePct: total > 0 ? best / total * 100 : 0,
+    bestDaySharePct: total > 0 ? best * 100 / total : 0,
     passed,
     additionalProfitNeeded,
     targetTotalProfit: target / 100,
@@ -121,7 +121,7 @@ export function calculateConsistency(input: ConsistencyInput): ConsistencyResult
     breakdown: cents.map((day, idx) => ({
       dayIndex: idx + 1,
       pnl: day / 100,
-      sharePct: total > 0 ? day / total * 100 : 0,
+      sharePct: total > 0 ? day * 100 / total : 0,
       isBestDay: idx === bestDayIndex,
     })),
   }
