@@ -155,10 +155,10 @@ export function ConsistencyCalc({ t, lang }: ConsistencyCalcProps) {
               type="button"
               className="chip-btn"
               aria-pressed={table !== null}
-              disabled={!days}
+              disabled={!table && !days}
               onClick={() => !table && days && setTable(days.map(String))}
             >
-              {t.consistency.inputModeTable} ({days?.length ?? 0})
+              {t.consistency.inputModeTable} ({table ? table.length : (days?.length ?? 0)})
             </button>
           </div>
 
