@@ -22,7 +22,14 @@ export function ConsistencyCalc({ t, lang }: ConsistencyCalcProps) {
   const [rawText, setRawText] = useState(SAMPLE_PNLS)
   const [table, setTable] = useState<string[] | null>(null)
   const days = useMemo(() => table
-    ? table.map(readNumber)
+    ? tryInput(() => table.map((cell) => {
+      const value = readNumber(cell)
+      const cents = Math.round(value * 100)
+      if (!Number.isSafeInteger(cents) || cents / 100 !== value) {
+        throw new RangeError('Invalid daily PnL')
+      }
+      return value
+    }))
     : tryInput(() => parseDailyPnlInput(rawText)), [table, rawText])
   const result = useMemo(() => days && tryInput(() => calculateConsistency({
     dailyPnls: days,
@@ -139,8 +146,8 @@ export function ConsistencyCalc({ t, lang }: ConsistencyCalcProps) {
               type="button"
               className="chip-btn"
               aria-pressed={!table}
-              disabled={table !== null && !result}
-              onClick={() => table && loadText(table.join(', '))}
+              disabled={table !== null && !days}
+              onClick={() => table && days && loadText(days.map(String).join(', '))}
             >
               {t.consistency.inputModePaste}
             </button>

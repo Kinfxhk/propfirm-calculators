@@ -46,7 +46,7 @@ export function calculateDrawdown(input: DrawdownInput): DrawdownResult {
       : Math.max(account, hwm, balance)
   }
 
-  const floor = peak - limit
+  const floor = Math.max(0, peak - limit)
   const buffer = Math.max(0, balance - floor)
   const remaining = daily === null ? null : Math.max(0, daily + Math.min(0, today))
   const hardLimit = Math.min(buffer, remaining ?? buffer)

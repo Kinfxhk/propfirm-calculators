@@ -183,6 +183,36 @@ test('Drawdown: even 100% risk must leave room above the floor', () => {
     stopLossPoints: 1 }).suggestedMaxContracts, 0)
 })
 
+test('Drawdown: floor clamps at zero when limit exceeds account peak', () => {
+  const active = calculateDrawdown({
+    ...drawdown,
+    accountSize: 1000,
+    maxDrawdownLimit: 2000,
+    currentBalance: 500,
+    highWaterMark: 1000,
+    dailyLossLimit: undefined,
+    riskPctOfBuffer: 100,
+  })
+  assert.equal(active.breachLevel, 0)
+  assert.equal(active.bufferDollars, 500)
+  assert.equal(active.isBreached, false)
+  assert.equal(active.suggestedMaxContracts, 12)
+
+  const wiped = calculateDrawdown({
+    ...drawdown,
+    accountSize: 1000,
+    maxDrawdownLimit: 2000,
+    currentBalance: 0,
+    highWaterMark: 1000,
+    dailyLossLimit: undefined,
+    riskPctOfBuffer: 100,
+  })
+  assert.equal(wiped.breachLevel, 0)
+  assert.equal(wiped.bufferDollars, 0)
+  assert.equal(wiped.isBreached, true)
+  assert.equal(wiped.suggestedMaxContracts, 0)
+})
+
 test('Drawdown: only intraday advances with an unconfirmed peak', () => {
   const input = { ...drawdown, currentBalance: 51500 }
   for (const [drawdownType, expected] of [['eod', 48000], ['intraday', 49500], ['static', 48000]] as const) {
