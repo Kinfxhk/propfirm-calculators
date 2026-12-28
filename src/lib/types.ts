@@ -75,6 +75,7 @@ export interface DrawdownResult {
 export interface ConsistencyInput {
   dailyPnls: number[]
   capPct: number
+  comparison?: 'inclusive' | 'strict'
 }
 
 export interface ConsistencyDayBreakdown {
@@ -91,7 +92,7 @@ export interface ConsistencyResult {
   bestDayIndex: number
   bestDaySharePct: number
   passed: boolean
-  additionalProfitNeeded: number
+  additionalProfitNeeded: number | null
   targetTotalProfit: number
   maxAllowedBestDayAtCurrent: number
   breakdown: ConsistencyDayBreakdown[]
@@ -102,8 +103,8 @@ export interface PayoutInput {
   currentBalance: number
   safetyNet: number
   splitPct: number
-  maxPayoutCap: number
-  steppedCaps: number[]
+  maxPayoutCap?: number
+  steppedCaps: (number | null)[]
   useSteppedCaps: boolean
   cycles: number
   profitPerCycle: number

@@ -207,7 +207,7 @@ test('Payout: final step repeats even with trailing separators', () => {
 })
 
 test('Payout: invalid steps cannot silently remove a cap or shift the schedule', () => {
-  for (const raw of ['', ' , ; ', '1500, -1', '0', '1500, oops, 2000', 'Infinity', '$']) {
+  for (const raw of ['', ' , ; ', '1500, ,2000', '1500, -1', '0', '1500, oops, 2000', 'Infinity', '$']) {
     assert.throws(() => parseSteppedCaps(raw), RangeError)
   }
   for (const steppedCaps of [[], [0], [-1], [NaN]]) {
