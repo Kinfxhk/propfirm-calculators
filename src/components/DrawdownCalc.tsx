@@ -83,15 +83,26 @@ export function DrawdownCalc({ t, lang }: DrawdownCalcProps) {
   const daily = readOptional(dailyLossLimit)
   const invalidDaily = daily !== undefined &&
     (!Number.isFinite(daily) || daily <= 0 || Math.round(daily * 100) / 100 !== daily)
-  const healthPct = Math.min(100, result?.bufferPctOfLimit ?? 0)
+  const totalHealthPct = Math.min(100, result?.bufferPctOfLimit ?? 0)
+  const dailyHealthPct =
+    result && result.dailyRemainingLoss !== null && daily !== undefined && daily > 0
+      ? Math.min(100, (result.dailyRemainingLoss / daily) * 100)
+      : 100
+  const healthPct = Math.min(totalHealthPct, dailyHealthPct)
   const danger = result?.isBreached || result?.dailyRemainingLoss === 0
-  const statusClass = danger ? 'status-danger' : healthPct < 35 ? 'status-warn' : 'status-ok'
+  const dailyTight =
+    !danger &&
+    result !== null &&
+    result.dailyRemainingLoss !== null &&
+    (dailyHealthPct < 35 || result.suggestedMaxContracts === 0)
+  const warn = !danger && (healthPct < 35 || dailyTight)
+  const statusClass = danger ? 'status-danger' : warn ? 'status-warn' : 'status-ok'
   const statusLabel = result?.isBreached
     ? t.drawdown.results.breachedBadge
     : result?.dailyRemainingLoss === 0
       ? t.drawdown.exhausted
-      : healthPct < 35 ? t.drawdown.results.cautionBadge : t.drawdown.results.safeBadge
-  const meterColor = danger ? 'var(--danger)' : healthPct < 35 ? 'var(--warn)' : 'var(--ok)'
+      : warn ? t.drawdown.results.cautionBadge : t.drawdown.results.safeBadge
+  const meterColor = danger ? 'var(--danger)' : warn ? 'var(--warn)' : 'var(--ok)'
 
   return (
     <div className="panel-body">

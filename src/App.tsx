@@ -184,6 +184,13 @@ export function App() {
         </div>
 
         <div className="header-controls">
+          <a
+            href="https://propfirmsdrama.com/full-comparison/"
+            className="icon-btn"
+            style={{ textDecoration: 'none' }}
+          >
+            ← PropFirms Drama
+          </a>
           <button
             type="button"
             className="icon-btn"
