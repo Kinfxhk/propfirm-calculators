@@ -7,11 +7,14 @@ export type DrawdownType = 'eod' | 'intraday' | 'static'
 export type FirmId =
   | 'tradeify'
   | 'tpt'
+  | 'tpt_eod'
   | 'apex'
+  | 'apex_instant'
   | 'lucid'
-  | 'mfp'
   | 'vest'
+  | 'vest_eval'
   | 'ftmo'
+  | 'ftmo_cfd'
   | 'custom'
 
 export type InstrumentId =

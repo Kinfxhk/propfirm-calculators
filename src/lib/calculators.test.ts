@@ -343,3 +343,16 @@ test('Presets: every firm example includes a date, bilingual scope and reference
     assert.ok(preset.dailyLossLimit === undefined || preset.dailyLossLimit > 0)
   }
 })
+
+test('Presets: 2026-12 Apex 50K, Vest 50K, and FTMO Futures never overstate drawdown', () => {
+  const apexEval = FIRM_PRESETS.find((f) => f.id === 'apex')
+  const apexInstant = FIRM_PRESETS.find((f) => f.id === 'apex_instant')
+  const vestInstant = FIRM_PRESETS.find((f) => f.id === 'vest')
+  const ftmoFut = FIRM_PRESETS.find((f) => f.id === 'ftmo')
+  assert.equal(apexEval?.maxDrawdownLimit, 2000)
+  assert.equal(apexInstant?.maxDrawdownLimit, 1500)
+  assert.equal(apexInstant?.dailyLossLimit, 1000)
+  assert.equal(vestInstant?.maxDrawdownLimit, 2000)
+  assert.equal(vestInstant?.dailyLossLimit, undefined)
+  assert.equal(ftmoFut?.drawdownType, 'eod')
+})
