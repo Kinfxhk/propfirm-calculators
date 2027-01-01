@@ -361,6 +361,22 @@ test('Consistency: large exact cents round-trip without a false half-cent', () =
   assert.throws(() => parseDailyPnlInput('70368744177664.01'), RangeError)
 })
 
+test('Consistency: only the final sum must fit, even when intermediate cents exceed safe integers', () => {
+  const large = 50_000_000_000_000
+  for (const dailyPnls of [
+    [large, large, 0.01, -large, -large],
+    [-large, -large, 0.01, large, large],
+    [large, -large, large, -large, 0.01],
+  ]) {
+    const result = calculateConsistency({ dailyPnls, capPct: 100 })
+    assert.equal(result.totalNetProfit, 0.01)
+    assert.equal(result.bestDayIndex, dailyPnls.indexOf(large))
+    assert.deepEqual(result.breakdown.map(day => day.pnl), dailyPnls)
+  }
+  assert.throws(() => calculateConsistency({ dailyPnls: [large, large], capPct: 100 }), RangeError)
+  assert.throws(() => calculateConsistency({ dailyPnls: [2 ** 46, -(2 ** 46)], capPct: 100 }), RangeError)
+})
+
 test('Forms: only empty optional fields are omitted, invalid values suppress results', () => {
   assert.equal(readOptional('  '), undefined)
   assert.equal(readOptional('0'), 0)

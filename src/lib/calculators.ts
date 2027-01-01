@@ -100,7 +100,8 @@ export function calculateConsistency(input: ConsistencyInput): ConsistencyResult
   const cap = percentage(input.capPct)
   const strict = input.comparison === 'strict'
   const cents = input.dailyPnls.map(hundredths)
-  const total = cents.reduce((sum, day) => checkedCents(sum + day), 0)
+  // Offsetting days can take intermediate sums beyond even the safe integer range.
+  const total = checkedCents(Number(cents.reduce((sum, day) => sum + BigInt(day), 0n)))
   const best = cents.reduce((max, day) => Math.max(max, day), 0)
   const bestDayIndex = best > 0 ? cents.indexOf(best) : -1
   let bestDaySharePct = total > 0 ? best * 100 / total : 0
