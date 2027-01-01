@@ -57,6 +57,7 @@ export interface Translations {
     instrument: string
     dollarPerPoint: string
     stopLossPoints: string
+    tickHint: string
     riskPct: string
     results: {
       buffer: string
@@ -204,6 +205,7 @@ export const TRANSLATIONS: Record<Lang, Translations> = {
       instrument: '交易品種預設',
       dollarPerPoint: '每點價值 ($/pt)',
       stopLossPoints: '單筆止損點數 (pts)',
+      tickHint: '止損點數須為 {n} 點的整數倍。',
       riskPct: '動用剩餘緩衝風險比例 (%)',
       results: {
         buffer: '剩餘爆倉緩衝',
@@ -349,6 +351,7 @@ export const TRANSLATIONS: Record<Lang, Translations> = {
       instrument: 'Instrument Preset',
       dollarPerPoint: 'Value per Point ($/pt)',
       stopLossPoints: 'Stop Loss (Points)',
+      tickHint: 'Enter a multiple of {n} points.',
       riskPct: 'Risk % of Remaining Buffer',
       results: {
         buffer: 'Drawdown Buffer',

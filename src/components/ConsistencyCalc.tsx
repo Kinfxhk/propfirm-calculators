@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { calculateConsistency, parseDailyPnlInput } from '../lib/calculators'
+import { calculateConsistency, hundredths, parseDailyPnlInput } from '../lib/calculators'
 import { fmtMoney, fmtPct, fmtShare, fmtSignedMoney } from '../lib/format'
 import { readNumber, tryInput } from '../lib/inputs'
 import type { Translations } from '../lib/i18n'
@@ -14,22 +14,16 @@ interface ConsistencyCalcProps {
 
 const SAMPLE_PNLS = '1200, -250, 650, 800, 400'
 const QUICK_CAPS = [20, 30, 40, 50]
+const DEFAULT_FIRM = FIRM_PRESETS.find((f) => f.id === 'apex')!
 
 export function ConsistencyCalc({ t, lang }: ConsistencyCalcProps) {
-  const [selectedFirm, setSelectedFirm] = useState<FirmId>('apex')
-  const [capPct, setCapPct] = useState<string>('30')
-  const [comparison, setComparison] = useState<'inclusive' | 'strict'>('inclusive')
+  const [selectedFirm, setSelectedFirm] = useState<FirmId>(DEFAULT_FIRM.id)
+  const [capPct, setCapPct] = useState<string>(String(DEFAULT_FIRM.consistencyPct))
+  const [comparison, setComparison] = useState<'inclusive' | 'strict'>(DEFAULT_FIRM.consistencyComparison ?? 'inclusive')
   const [rawText, setRawText] = useState(SAMPLE_PNLS)
   const [table, setTable] = useState<string[] | null>(null)
   const days = useMemo(() => table
-    ? tryInput(() => table.map((cell) => {
-      const value = readNumber(cell)
-      const cents = Math.round(value * 100)
-      if (!Number.isSafeInteger(cents) || cents / 100 !== value) {
-        throw new RangeError('Invalid daily PnL')
-      }
-      return value
-    }))
+    ? tryInput(() => table.map((cell) => hundredths(readNumber(cell)) / 100))
     : tryInput(() => parseDailyPnlInput(rawText)), [table, rawText])
   const result = useMemo(() => days && tryInput(() => calculateConsistency({
     dailyPnls: days,
@@ -40,7 +34,7 @@ export function ConsistencyCalc({ t, lang }: ConsistencyCalcProps) {
   const handleFirmSelect = (preset: FirmPreset) => {
     setSelectedFirm(preset.id)
     if (preset.id === 'custom') return
-    setComparison('inclusive')
+    setComparison(preset.consistencyComparison ?? 'inclusive')
     setCapPct(String(preset.consistencyPct))
   }
 
@@ -69,8 +63,7 @@ export function ConsistencyCalc({ t, lang }: ConsistencyCalcProps) {
           type="button"
           className="icon-btn"
           onClick={() => {
-            const apex = FIRM_PRESETS.find((f) => f.id === 'apex')!
-            handleFirmSelect(apex)
+            handleFirmSelect(DEFAULT_FIRM)
             loadText(SAMPLE_PNLS)
           }}
         >

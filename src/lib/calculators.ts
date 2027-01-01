@@ -8,11 +8,21 @@ import type {
   PayoutResult,
 } from './types'
 
+function checkedCents(cents: number): number {
+  // At 2^46 dollars adjacent floating-point values are more than a cent apart.
+  if (!Number.isSafeInteger(cents) || Math.abs(cents) >= 2 ** 46 * 100) {
+    throw new RangeError('Amount out of range')
+  }
+  return cents
+}
+
 // Money in cents and percentages in basis points. Reject sub-cent inputs
 // instead of rounding a loss or limit in a direction that increases risk.
-function hundredths(value: number): number {
-  const units = Math.round(value * 100)
-  if (!Number.isSafeInteger(units) || units / 100 !== value) {
+export function hundredths(value: number): number {
+  // Scale the fraction separately so a large whole part cannot create a false half-cent.
+  const whole = Math.trunc(value)
+  const units = checkedCents(whole * 100 + Math.round((value - whole) * 100))
+  if (units / 100 !== value) {
     throw new RangeError('Expected a finite value with at most two decimal places')
   }
   return units
@@ -36,6 +46,10 @@ export function calculateDrawdown(input: DrawdownInput): DrawdownResult {
       pointValue <= 0 || stop <= 0) {
     throw new RangeError('Invalid drawdown parameters')
   }
+  if (input.tickSize !== undefined) {
+    const tick = hundredths(input.tickSize)
+    if (tick <= 0 || stop % tick !== 0) throw new RangeError('Invalid stop increment')
+  }
 
   let peak = account
   if (input.drawdownType !== 'static') {
@@ -50,11 +64,11 @@ export function calculateDrawdown(input: DrawdownInput): DrawdownResult {
   const buffer = Math.max(0, balance - floor)
   const remaining = daily === null ? null : Math.max(0, daily + Math.min(0, today))
   const hardLimit = Math.min(buffer, remaining ?? buffer)
-  const budget = Math.min(Math.floor(buffer * risk / 10000), hardLimit)
+  // Scaled products can exceed the safe integer range even when the result fits.
+  const budget = Math.min(Number(BigInt(buffer) * BigInt(risk) / 10000n), hardLimit)
   // The percentage budget is inclusive, but touching either loss boundary breaches it.
   const usable = Math.max(0, Math.min(budget, hardLimit - 1))
-  const perContract = Math.ceil(pointValue * stop / 100)
-  if (!Number.isSafeInteger(perContract)) throw new RangeError('Invalid stop risk')
+  const perContract = checkedCents(Number((BigInt(pointValue) * BigInt(stop) + 99n) / 100n))
 
   return {
     effectiveHighWaterMark: peak / 100,
@@ -86,26 +100,25 @@ export function calculateConsistency(input: ConsistencyInput): ConsistencyResult
   const cap = percentage(input.capPct)
   const strict = input.comparison === 'strict'
   const cents = input.dailyPnls.map(hundredths)
-  const total = cents.reduce((sum, day) => sum + day, 0)
+  // Offsetting days can take intermediate sums beyond even the safe integer range.
+  const total = checkedCents(Number(cents.reduce((sum, day) => sum + BigInt(day), 0n)))
   const best = cents.reduce((max, day) => Math.max(max, day), 0)
   const bestDayIndex = best > 0 ? cents.indexOf(best) : -1
-  const numerator = best * 10000
-  if (!Number.isSafeInteger(numerator) || !Number.isSafeInteger(total)) {
-    throw new RangeError('PnL out of range')
-  }
-
-  // Cross-multiply in cents to test the unrounded share. Back-substitute
-  // the ceiling and advance by one cent at a strict equality.
-  const meetsCap = (net: number) => strict ? numerator < net * cap : numerator <= net * cap
-  const passed = total > 0 && (cap === 0 || meetsCap(total))
+  let bestDaySharePct = total > 0 ? best * 100 / total : 0
   let target = 0
   let additionalProfitNeeded: number | null = null
   let maxAllowed = 0
   if (cap > 0 && best > 0) {
-    target = Math.ceil(numerator / cap)
-    if (!meetsCap(target)) target++
-    additionalProfitNeeded = Math.max(0, target - total) / 100
-    maxAllowed = Math.max(0, Math.floor((total * cap - (strict ? 1 : 0)) / 10000))
+    // Strict requires the first cent above the ratio, inclusive takes its ceiling.
+    const numerator = BigInt(best) * 10000n
+    const divisor = BigInt(cap)
+    target = checkedCents(Number(strict ? numerator / divisor + 1n : (numerator + divisor - 1n) / divisor))
+    additionalProfitNeeded = checkedCents(Math.max(0, target - total)) / 100
+    if (total > 0) {
+      const scaledTotal = BigInt(total) * divisor
+      maxAllowed = Number((scaledTotal - (strict ? 1n : 0n)) / 10000n)
+      if (numerator === scaledTotal) bestDaySharePct = input.capPct
+    }
   }
 
   return {
@@ -113,8 +126,8 @@ export function calculateConsistency(input: ConsistencyInput): ConsistencyResult
     totalNetProfit: total / 100,
     bestDayPnl: best / 100,
     bestDayIndex,
-    bestDaySharePct: total > 0 ? best * 100 / total : 0,
-    passed,
+    bestDaySharePct,
+    passed: total > 0 && total >= target,
     additionalProfitNeeded,
     targetTotalProfit: target / 100,
     maxAllowedBestDayAtCurrent: maxAllowed / 100,
@@ -165,19 +178,19 @@ export function calculatePayout(input: PayoutInput): PayoutResult {
     return hundredths(cap)
   })
 
-  const required = account + safetyNet
+  const required = checkedCents(account + safetyNet)
   const rows: PayoutCycleRow[] = []
   let running = balance
   let cumulativeNet = 0
   for (let i = 0; i < cycles; i++) {
     const added = i === 0 ? 0 : profit
-    const before = running + added
+    const before = checkedCents(running + added)
     const cap = limits[Math.min(i, limits.length - 1)]
     const available = Math.max(0, before - required)
     const gross = Math.min(available, cap ?? available)
-    const net = Math.round(gross * split / 10000)
+    const net = Number((BigInt(gross) * BigInt(split) + 5000n) / 10000n)
     const after = before - gross
-    cumulativeNet += net
+    cumulativeNet = checkedCents(cumulativeNet + net)
     rows.push({
       cycle: i + 1,
       startingBalance: running / 100,
@@ -190,7 +203,7 @@ export function calculatePayout(input: PayoutInput): PayoutResult {
       postPayoutBalance: after / 100,
       cumulativeNetToTrader: cumulativeNet / 100,
       bufferMet: before >= required,
-      shortfallToBuffer: Math.max(0, required - before) / 100,
+      shortfallToBuffer: checkedCents(Math.max(0, required - before)) / 100,
     })
     running = after
   }

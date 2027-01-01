@@ -41,6 +41,7 @@ export interface FirmPreset {
   maxDrawdownLimit: number
   dailyLossLimit?: number
   consistencyPct: number
+  consistencyComparison?: ConsistencyInput['comparison']
   payoutSplitPct: number
   safetyNet: number
   maxPayoutCap: number
@@ -63,6 +64,7 @@ export interface DrawdownInput {
   dailyLossLimit?: number
   todayPnl?: number
   dollarPerPoint: number
+  tickSize?: number
   stopLossPoints: number
   riskPctOfBuffer: number
 }
