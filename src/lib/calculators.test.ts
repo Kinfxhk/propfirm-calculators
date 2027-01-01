@@ -9,7 +9,7 @@ import {
 } from './calculators.ts'
 import { fmtShare } from './format.ts'
 import { readNumber, readOptional, tryInput } from './inputs.ts'
-import { FIRM_PRESETS } from './presets.ts'
+import { FIRM_PRESETS, INSTRUMENT_PRESETS } from './presets.ts'
 
 test('Drawdown: EOD Trailing with profit above account size', () => {
   const res = calculateDrawdown({
@@ -175,6 +175,25 @@ test('Drawdown: omitted limit leaves risk budget intact, invalid limits stop cal
   }
 })
 
+test('Drawdown: preset stops must span whole ticks, including decimal tick sizes', () => {
+  const input = { ...drawdown, dailyLossLimit: undefined }
+  const mnq = INSTRUMENT_PRESETS.find((p) => p.id === 'MNQ')!
+  for (const stopLossPoints of [0.01, 0.26]) {
+    assert.throws(() => calculateDrawdown({ ...input, ...mnq, stopLossPoints }), RangeError)
+  }
+  assert.equal(calculateDrawdown({ ...input, ...mnq, stopLossPoints: 0.25 }).riskPerContractDollars, 0.5)
+  assert.equal(calculateDrawdown({ ...input, tickSize: 0.1, stopLossPoints: 0.3 }).riskPerContractDollars, 0.6)
+  assert.equal(calculateDrawdown({ ...input, stopLossPoints: 0.01 }).riskPerContractDollars, 0.02)
+})
+
+test('Drawdown: large products still floor budgets and ceil stop risk to cents', () => {
+  const r = calculateDrawdown({ ...drawdown, dailyLossLimit: undefined,
+    currentBalance: 10_000_048_000.01, riskPctOfBuffer: 99.99,
+    dollarPerPoint: 1_000_000.01, stopLossPoints: 1_000_000.01 })
+  assert.equal(r.riskBudgetDollars, 9_999_000_000)
+  assert.equal(r.riskPerContractDollars, 1_000_000_020_000.01)
+})
+
 test('Drawdown: even 100% risk must leave room above the floor', () => {
   const input = { ...drawdown, riskPctOfBuffer: 100, dailyLossLimit: undefined }
   assert.equal(calculateDrawdown(input).suggestedMaxContracts, 49)
@@ -271,6 +290,20 @@ test('Payout: trader split does not change the gross deduction', () => {
   }
 })
 
+test('Payout: a split just below half a cent rounds down even for large balances', () => {
+  const r = calculatePayout({ ...payout, cycles: 1, useSteppedCaps: false, maxPayoutCap: 0,
+    currentBalance: 10_000_052_150.01, splitPct: 99.99 })
+  assert.equal(r.firstCycleEligible, 10_000_000_050.01)
+  assert.equal(r.firstCycleNetToTrader, 9_999_000_050)
+})
+
+test('Payout: reject retained balances and cumulative payouts that lose cents', () => {
+  assert.throws(() => calculatePayout({ ...payout, accountSize: 50_000_000_000_000,
+    safetyNet: 50_000_000_000_000.01 }), RangeError)
+  assert.throws(() => calculatePayout({ ...payout, splitPct: 100, profitPerCycle: 50_000_000_000_000,
+    useSteppedCaps: false, maxPayoutCap: 0 }), RangeError)
+})
+
 test('Consistency: currency grouping is explicit, plain commas separate days', () => {
   assert.deepEqual(parseDailyPnlInput('$1,200 -400'), [1200, -400])
   assert.deepEqual(parseDailyPnlInput('$1,200.50, -$400'), [1200.5, -400])
@@ -308,6 +341,26 @@ test('Consistency: strict comparison needs one extra cent at equality', () => {
   assert.equal(calculateConsistency({ dailyPnls: [0.07, 0.07], capPct: 50 }).additionalProfitNeeded, 0)
 })
 
+test('Consistency: strict maximum stays one cent below an exact large cap', () => {
+  const r = calculateConsistency({ dailyPnls: [5_000_000_000, 5_000_000_000],
+    capPct: 100, comparison: 'strict' })
+  assert.equal(r.maxAllowedBestDayAtCurrent, 9_999_999_999.99)
+})
+
+test('Forms: validate decimal places before conversion can round away extra digits', () => {
+  for (const value of ['1.000', '30.00000000000000001', '0.' + '0'.repeat(330) + '1']) {
+    assert.ok(Number.isNaN(readNumber(value)))
+  }
+  assert.equal(readNumber(' -.05 '), -0.05)
+  assert.equal(readNumber('10.'), 10)
+})
+
+test('Consistency: large exact cents round-trip without a false half-cent', () => {
+  const days = parseDailyPnlInput('35184372088832.02 -35184372088832.01')
+  assert.equal(calculateConsistency({ dailyPnls: days, capPct: 100 }).totalNetProfit, 0.01)
+  assert.throws(() => parseDailyPnlInput('70368744177664.01'), RangeError)
+})
+
 test('Forms: only empty optional fields are omitted, invalid values suppress results', () => {
   assert.equal(readOptional('  '), undefined)
   assert.equal(readOptional('0'), 0)
@@ -325,6 +378,8 @@ test('Consistency: a rounded percentage must not hide the side of the cap', () =
   assert.equal(fmtShare(10000 / 333.34, 30), '< 30.00%')
   assert.equal(fmtShare(30, 30), '30.00%')
   assert.equal(fmtShare(200, 30), '200.00%')
+  const r = calculateConsistency({ dailyPnls: [60_000_000_000_000.02], capPct: 100 })
+  assert.equal(fmtShare(r.bestDaySharePct, 100), '100.00%')
 })
 
 test('Payout: a fixed cap ignores old steps and only an explicit zero disables it', () => {
@@ -355,4 +410,12 @@ test('Presets: 2026-12 Apex 50K, Vest 50K, and FTMO Futures never overstate draw
   assert.equal(vestInstant?.maxDrawdownLimit, 2000)
   assert.equal(vestInstant?.dailyLossLimit, undefined)
   assert.equal(ftmoFut?.drawdownType, 'eod')
+})
+
+test('Presets: Apex strictly excludes a best day equal to the illustrated cap', () => {
+  const apex = FIRM_PRESETS.find((f) => f.id === 'apex')!
+  const r = calculateConsistency({ dailyPnls: [300, 300, 200, 200],
+    capPct: apex.consistencyPct, comparison: apex.consistencyComparison })
+  assert.equal(r.passed, false)
+  assert.equal(r.additionalProfitNeeded, 0.01)
 })

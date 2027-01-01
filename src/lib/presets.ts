@@ -75,6 +75,7 @@ export const FIRM_PRESETS: FirmPreset[] = [
     drawdownType: 'intraday',
     maxDrawdownLimit: 2000,
     consistencyPct: 30,
+    consistencyComparison: 'strict',
     payoutSplitPct: 100,
     safetyNet: 2100,
     maxPayoutCap: 1500,

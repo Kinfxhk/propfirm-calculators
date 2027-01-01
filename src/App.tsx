@@ -100,6 +100,13 @@ export function App() {
     }
   }, [])
 
+  // React serializes hidden as a boolean, which disables beforematch.
+  const panelRef = (tab: CalculatorTab) => (el: HTMLDivElement | null) => {
+    panelRefs.current[tab] = el
+    if (activeTab === tab) el?.removeAttribute('hidden')
+    else el?.setAttribute('hidden', 'until-found')
+  }
+
   // Support hidden="until-found" beforematch reveal
   useEffect(() => {
     const cleanups: Array<() => void> = []
@@ -247,43 +254,28 @@ export function App() {
 
       <main>
         <div
-          ref={(el) => {
-            panelRefs.current.drawdown = el
-          }}
+          ref={panelRef('drawdown')}
           role="tabpanel"
           aria-labelledby="tab-drawdown"
           tabIndex={activeTab === 'drawdown' ? 0 : undefined}
-          {...(activeTab !== 'drawdown'
-            ? ({ hidden: 'until-found' } as Record<string, string>)
-            : {})}
         >
           <DrawdownCalc t={t} lang={lang} />
         </div>
 
         <div
-          ref={(el) => {
-            panelRefs.current.consistency = el
-          }}
+          ref={panelRef('consistency')}
           role="tabpanel"
           aria-labelledby="tab-consistency"
           tabIndex={activeTab === 'consistency' ? 0 : undefined}
-          {...(activeTab !== 'consistency'
-            ? ({ hidden: 'until-found' } as Record<string, string>)
-            : {})}
         >
           <ConsistencyCalc t={t} lang={lang} />
         </div>
 
         <div
-          ref={(el) => {
-            panelRefs.current.payout = el
-          }}
+          ref={panelRef('payout')}
           role="tabpanel"
           aria-labelledby="tab-payout"
           tabIndex={activeTab === 'payout' ? 0 : undefined}
-          {...(activeTab !== 'payout'
-            ? ({ hidden: 'until-found' } as Record<string, string>)
-            : {})}
         >
           <PayoutCalc t={t} lang={lang} />
         </div>

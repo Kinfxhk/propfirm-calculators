@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { calculateDrawdown } from '../lib/calculators'
+import { calculateDrawdown, hundredths } from '../lib/calculators'
 import { fmtMoney, fmtPct } from '../lib/format'
 import { readNumber, readOptional, tryInput } from '../lib/inputs'
 import type { Translations } from '../lib/i18n'
@@ -19,7 +19,7 @@ export function DrawdownCalc({ t, lang }: DrawdownCalcProps) {
   const [maxDrawdownLimit, setMaxDrawdownLimit] = useState<string>('2000')
   const [currentBalance, setCurrentBalance] = useState<string>('51200')
   const [highWaterMark, setHighWaterMark] = useState<string>('')
-  const [dailyLossLimit, setDailyLossLimit] = useState<string>('1250')
+  const [dailyLossLimit, setDailyLossLimit] = useState<string>(String(FIRM_PRESETS[0].dailyLossLimit ?? ''))
   const [todayPnl, setTodayPnl] = useState<string>('0')
   const [instrument, setInstrument] = useState<InstrumentId>('MNQ')
   const [dollarPerPoint, setDollarPerPoint] = useState<string>('2')
@@ -56,6 +56,7 @@ export function DrawdownCalc({ t, lang }: DrawdownCalcProps) {
     }
   }
 
+  const tickSize = instrument === 'CUSTOM' ? undefined : INSTRUMENT_PRESETS.find((p) => p.id === instrument)?.tickSize
   const result = useMemo(() => tryInput(() => calculateDrawdown({
     accountSize: readNumber(accountSize),
     drawdownType,
@@ -65,6 +66,7 @@ export function DrawdownCalc({ t, lang }: DrawdownCalcProps) {
     dailyLossLimit: readOptional(dailyLossLimit),
     todayPnl: readOptional(todayPnl),
     dollarPerPoint: readNumber(dollarPerPoint),
+    tickSize,
     stopLossPoints: readNumber(stopLossPoints),
     riskPctOfBuffer: readNumber(riskPct),
   })), [
@@ -76,13 +78,13 @@ export function DrawdownCalc({ t, lang }: DrawdownCalcProps) {
     dailyLossLimit,
     todayPnl,
     dollarPerPoint,
+    tickSize,
     stopLossPoints,
     riskPct,
   ])
 
   const daily = readOptional(dailyLossLimit)
-  const invalidDaily = daily !== undefined &&
-    (!Number.isFinite(daily) || daily <= 0 || Math.round(daily * 100) / 100 !== daily)
+  const invalidDaily = daily !== undefined && (daily <= 0 || tryInput(() => hundredths(daily)) === null)
   const totalHealthPct = Math.min(100, result?.bufferPctOfLimit ?? 0)
   const dailyHealthPct =
     result && result.dailyRemainingLoss !== null && daily !== undefined && daily > 0
@@ -286,11 +288,12 @@ export function DrawdownCalc({ t, lang }: DrawdownCalcProps) {
                 id="dd-sl-pts"
                 className="input"
                 type="number"
-                min="0.01"
-                step="any"
+                min={tickSize ?? 0.01}
+                step={tickSize ?? 'any'}
                 value={stopLossPoints}
                 onChange={(e) => setStopLossPoints(e.target.value)}
               />
+              {tickSize && <span className="field-hint">{t.drawdown.tickHint.replace('{n}', String(tickSize))}</span>}
             </div>
 
             <div className="field">
